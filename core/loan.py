@@ -103,15 +103,17 @@ def _body(rows: list[list], amount: float) -> list[list]:
 
 
 def _draw(rows: list[list], title: str, s: int, height: int | None = None) -> Image.Image:
-    """Sarlavha + ustun nomlari + qatorlar. height berilsa — sahifa balandligi (PDF)."""
+    """Sarlavha + ustun nomlari + qatorlar. title bo'sh bo'lsa — sarlavhasiz (PDF davomi);
+    height berilsa — sahifa balandligi (PDF)."""
     body = [_HEADERS] + rows
     col_w = [w * s for w in _COL_W]
-    row_h, pad, title_h, fs = 30 * s, 16 * s, 40 * s, 15 * s
+    row_h, pad, title_h, fs = 30 * s, 16 * s, (40 * s if title else 0), 15 * s
     font, bold, big = _font(False, fs), _font(True, fs), _font(True, int(fs * 1.15))
     w = sum(col_w) + pad * 2
     img = Image.new("RGB", (w, height or row_h * len(body) + pad * 2 + title_h), "white")
     draw = ImageDraw.Draw(img)
-    draw.text((pad, pad), title, fill="#003366", font=big)
+    if title:
+        draw.text((pad, pad), title, fill="#003366", font=big)
     for ri, row in enumerate(body):
         y, x = pad + title_h + ri * row_h, pad
         edge = ri == 0 or row[0] == "Jami"
@@ -143,15 +145,16 @@ _PDF_SCALE = 2                  # ~200 dpi: shrift A4 sahifada ~11 pt, sahifa ~0
 
 
 def _render_pdf_sync(rows: list[list], title: str, amount: float) -> bytes:
-    """Jadvalni A4 sahifalarga bo'ladi: har sahifada sarlavha va ustun nomlari takrorlanadi."""
+    """Jadvalni A4 sahifalarga bo'ladi: sarlavha faqat 1-sahifada, ustun nomlari har sahifada."""
     body, s = _body(rows, amount), _PDF_SCALE
     w = (sum(_COL_W) + 32) * s
     h = round(w * 2 ** 0.5)                                    # A4 nisbati
-    per = (h - 32 * s - 40 * s) // (30 * s) - 1                # sahifadagi qatorlar (ustun nomisiz)
-    chunks = [body[i:i + per] for i in range(0, len(body), per)]
+    first = (h - 32 * s - 40 * s) // (30 * s) - 1              # 1-sahifa qatorlari (sarlavha bilan)
+    per = (h - 32 * s) // (30 * s) - 1                         # keyingi sahifalar (sarlavhasiz)
+    chunks = [body[:first]] + [body[i:i + per] for i in range(first, len(body), per)]
     if len(chunks) > 1 and len(chunks[-1]) == 1:               # "Jami" yolg'iz qolmasin
         chunks[-2:] = [chunks[-2][:-1], chunks[-2][-1:] + chunks[-1]]
-    pages = [_draw(c, f"{title}   ·   {i}/{len(chunks)}-sahifa", s, h) for i, c in enumerate(chunks, 1)]
+    pages = [_draw(c, title if i == 0 else "", s, h) for i, c in enumerate(chunks)]
     buf = io.BytesIO()
     pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:],
                   resolution=w / 8.27, quality=80)            # 8.27 dyuym — A4 eni

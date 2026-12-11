@@ -444,3 +444,19 @@ select (select count(*) from public.bot_users)                                  
        (select count(distinct user_id) from public.bot_user_bots where status = 'Bloklagan') as "Bloklagan",
        (select count(*) from public.staff where status <> 'Chiqib ketdi')           as "Faol xodim",
        (select count(*) from public.tg_groups where status = 'Faol')                as "Faol guruh";
+
+-- ── Web panel: foydalanuvchilar ro'yxati (T/r, har bot bo'yicha holat, oxirgi faollik) ──
+create or replace view public.panel_users with (security_invoker = true) as
+select row_number() over (order by u.created_at, u.id) as tr,
+       u.id, u.username, u.first_name, u.last_name, u.phone, u.created_at, u.updated_at,
+       case when bool_and(b.status = 'Faol') then 'Faol'
+            when bool_and(b.status = 'Bloklagan') then 'Bloklagan'
+            when count(b.bot) = 0 then null
+            else 'Qisman' end as status,
+       string_agg('@' || b.bot || ': ' || b.status, ', ' order by b.bot) as bots,
+       greatest(max(b.last_seen), u.updated_at) as last_seen
+from public.bot_users u
+left join public.bot_user_bots b on b.user_id = u.id
+group by u.id;
+revoke all on public.panel_users from anon, authenticated;
+grant select on public.panel_users to service_role;

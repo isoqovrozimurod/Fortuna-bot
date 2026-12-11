@@ -53,6 +53,10 @@ border-radius:6px;padding:4px}td textarea{min-height:90px;min-width:260px}
 .ads td.d{text-align:center;min-width:38px;padding:4px;cursor:text}
 .c-ok{background:rgba(31,157,85,.18)}.c-mid{background:rgba(214,158,46,.2)}.c-bad{background:rgba(214,69,69,.14)}
 .tag{display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;background:var(--sel);color:var(--acc)}
+.st{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600}
+.s-ok{background:rgba(31,157,85,.18);color:var(--ok)}.s-bad{background:rgba(214,69,69,.16);color:var(--bad)}
+.s-mid{background:rgba(214,158,46,.2);color:var(--warn)}
+.bar select{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
 .x{border:0;background:none;color:var(--bad);cursor:pointer;font-size:15px}
 .set{display:grid;gap:12px}.set .card textarea{width:100%;min-height:70px;font:inherit;padding:8px;border-radius:8px;
 border:1px solid var(--line);background:var(--bg);color:var(--ink)}
@@ -89,14 +93,16 @@ const $=s=>document.querySelector(s), esc=s=>String(s??"").replace(/[&<>"]/g,c=>
 const fmtN=n=>{if(n==null||n==="")return "";const [i,f]=String(n).split(".");return i.replace(/\B(?=(\d{3})+(?!\d))/g," ")+(f?"."+f:"");};
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),2600);}
 async function api(path,opt={}){
-  const r=await fetch("/panel/api/"+path,{...opt,headers:{"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},
+  const r=await fetch("/panel/api/"+path,{...opt,credentials:"same-origin",
+    headers:{...(TOKEN?{"Authorization":"Bearer "+TOKEN}:{}),"Content-Type":"application/json"},
     body:opt.body?JSON.stringify(opt.body):undefined});
   if(r.status===404&&!path.startsWith("rows/")){$("#lock").style.display="flex";throw new Error("seans");}
   const j=await r.json().catch(()=>({}));
   if(!r.ok){if(r.status===404) $("#lock").style.display="flex";throw new Error(j.error||("Xato "+r.status));}
   return j;
 }
-$("#logout").onclick=()=>{localStorage.removeItem("fp_s");$("#lock").style.display="flex";};
+$("#logout").onclick=async()=>{await api("logout",{method:"POST"}).catch(()=>{});localStorage.removeItem("fp_s");
+  $("#lock").style.display="flex";};
 function stamp(){$("#upd").textContent="yangilandi "+new Date().toLocaleTimeString("uz");}
 
 let META=null, VIEW=null, timer=null;
@@ -149,7 +155,7 @@ const INFO=[["tr","T/r","ro"],["id","Telegram ID","ro"],["username","Username","
 const dmy=v=>v?v.slice(0,10).split("-").reverse().join("."):"";
 const dtm=v=>{if(!v)return "";const d=new Date(v);return isNaN(d)?v:d.toLocaleDateString("ru-RU")+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});};
 async function Ads(){
-  const P={staff:{},days:{},months:{}};let month=new Date().toISOString().slice(0,7),editing=false,D=null;
+  const P={staff:{},days:{},months:{}};let month=new Date().toLocaleDateString("sv",{timeZone:"Asia/Tashkent"}).slice(0,7),editing=false,D=null;
   const cnt=()=>Object.values(P.staff).reduce((s,o)=>s+Object.keys(o).length,0)+Object.keys(P.days).length+Object.keys(P.months).length;
   VIEW={dirty:()=>cnt()>0};
   $("#main").innerHTML=`<div class="bar"><input type="month" id="m" value="${month}">
@@ -222,12 +228,17 @@ async function Ads(){
 }
 
 /* ── Umumiy jadval: ko'rish + joyida tahrirlash ── */
+const STATUS={"Faol":"s-ok","Bloklagan":"s-bad","Qisman":"s-mid","Chiqib ketdi":"s-bad","Chiqarilgan":"s-bad","Admin emas":"s-mid"};
 function show(c,v){
   if(v==null||v==="")return "";
   if(c.kind==="bool")return v?"✅":"▫️";
   if(["money","int","float"].includes(c.kind))return fmtN(v);
   if(c.kind==="date")return v.split("-").reverse().join(".");
-  if(/_at$/.test(c.name))return new Date(v).toLocaleString("uz",{dateStyle:"short",timeStyle:"short"});
+  if(/_at$|_seen$/.test(c.name))return dtm(v);
+  if(c.name==="status"&&STATUS[v])return `<span class="st ${STATUS[v]}">${esc(v)}</span>`;
+  if(c.name==="username")return "@"+esc(v);
+  if(c.name==="bots")return String(v).split(", ").map(x=>{const [b,st]=x.split(": ");
+    return `<span style="white-space:nowrap">${esc(b)} ${st==="Faol"?"✅":"⛔"}</span>`;}).join("<br>");
   return esc(v);
 }
 function editor(c,v){
@@ -250,23 +261,25 @@ function parse(c,raw){
   return raw;}
 async function Table(k){
   const t=META.tables[k];if(!t){$("#main").innerHTML="Topilmadi";return;}
-  const pending={};let rows=[],q="",editing=false,limit=200;
+  const pending={};let rows=[],q="",fv="",editing=false,limit=200;
+  const hasTr=t.cols.some(c=>c.name==="tr");
   const rid=r=>t.pk.map(p=>r[p]).join("|");
   VIEW={dirty:()=>Object.keys(pending).length>0};
   $("#main").innerHTML=`<div class="bar"><input type="search" id="q" placeholder="🔍 Qidirish…">
     <button class="btn pri" id="save" disabled>💾 Saqlash</button><button class="btn" id="undo" disabled>Bekor</button>
+    ${t.filter?`<select id="flt"><option value="">${esc(t.filter.label)}: hammasi</option>${t.filter.opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:""}
     ${t.add?'<button class="btn" id="add">➕ Qo\'shish</button>':""}<span class="mute" id="cnt"></span></div>
-    <div class="wrap"><table><thead><tr>${t.cols.map(c=>`<th style="${c.w?"min-width:"+c.w+"px":""}">${esc(c.label)}</th>`).join("")}${t.del?"<th></th>":""}</tr></thead><tbody id="tb"></tbody></table></div>
+    <div class="wrap"><table><thead><tr>${hasTr?"":'<th class="num" style="min-width:44px">T/r</th>'}${t.cols.map(c=>`<th style="${c.w?"min-width:"+c.w+"px":""}">${esc(c.label)}</th>`).join("")}${t.del?"<th></th>":""}</tr></thead><tbody id="tb"></tbody></table></div>
     <div style="margin-top:10px"><button class="btn" id="more" style="display:none">Yana ko'rsatish</button></div>`;
   const render=()=>{
-    $("#tb").innerHTML=rows.map(r=>{const id=rid(r),p=pending[id]||{};
-      return `<tr data-id="${esc(id)}">${t.cols.map(c=>{const has=c.name in p,v=has?p[c.name]:r[c.name];
-        return `<td class="${c.kind!=="ro"&&c.kind!=="key"?"ed":""} ${has?"dirty":""} ${["int","float","money"].includes(c.kind)?"num":""}" data-c="${c.name}"><div class="cell">${show(c,v)}</div></td>`}).join("")}
+    $("#tb").innerHTML=rows.map((r,i)=>{const id=rid(r),p=pending[id]||{};
+      return `<tr data-id="${esc(id)}">${hasTr?"":`<td class="num mute">${i+1}</td>`}${t.cols.map(c=>{const has=c.name in p,v=has?p[c.name]:r[c.name];
+        return `<td class="${c.kind!=="ro"&&c.kind!=="key"?"ed":""} ${has?"dirty":""} ${["int","float","money"].includes(c.kind)||c.name==="tr"?"num":""}" data-c="${c.name}"><div class="cell">${show(c,v)}</div></td>`}).join("")}
         ${t.del?`<td><button class="x" title="O'chirish" data-del="${esc(id)}">🗑</button></td>`:""}</tr>`}).join("");
   };
   const load=async(force)=>{
     if(!force&&(editing||VIEW.dirty()))return;
-    const d=await api(`rows/${k}?q=${encodeURIComponent(q)}&limit=${limit}`);rows=d.rows;stamp();
+    const d=await api(`rows/${k}?q=${encodeURIComponent(q)}&f=${encodeURIComponent(fv)}&limit=${limit}`);rows=d.rows;stamp();
     $("#cnt").textContent=`${d.total} ta`;$("#more").style.display=d.total>rows.length?"":"none";render();
   };
   const upd=()=>{const n=Object.values(pending).reduce((s,p)=>s+Object.keys(p).length,0);
@@ -299,6 +312,7 @@ async function Table(k){
   $("#undo").onclick=()=>{for(const id in pending)delete pending[id];upd();render();};
   let st;$("#q").oninput=e=>{clearTimeout(st);st=setTimeout(()=>{q=e.target.value;load(true);},300);};
   $("#more").onclick=()=>{limit+=200;load(true);};
+  if(t.filter)$("#flt").onchange=e=>{fv=e.target.value;load(true).catch(er=>toast(er.message));};
   if(t.add)$("#add").onclick=()=>addForm(k,t,()=>load(true));
   await load(true).catch(e=>toast(e.message));every(30000,()=>load().catch(()=>{}));
 }

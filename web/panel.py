@@ -9,6 +9,7 @@ Xavfsizlik (panel boshqa hech kimga ko'rinmaydi):
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -156,11 +157,14 @@ TABLES: dict[str, dict] = {
               "cols": [C("id", "Telegram ID", "key"), C("first_name", "Ism"), C("last_name", "Familiya"),
                        C("username", "Username"), C("phone", "Telefon"), C("birthday", "Tug'ilgan sana", "date"),
                        C("status", "Holati", "sel:Faol,Chiqib ketdi"), C("joined_at", "Qo'shilgan", "ro")]},
+    # O'qish panel_users ko'rinishidan (T/r, har bot holati), yozish/o'chirish bot_users jadvaliga.
     "bot_users": {"label": "👥 Foydalanuvchilar", "pk": ["id"], "order": "created_at.desc", "add": False, "del": True,
-                  "search": ["first_name", "last_name", "username", "phone"],
-                  "cols": [C("id", "Telegram ID", "ro"), C("first_name", "Ism"), C("last_name", "Familiya"),
-                           C("username", "Username"), C("phone", "Telefon"), C("created_at", "Qo'shilgan", "ro"),
-                           C("updated_at", "Oxirgi faollik", "ro")]},
+                  "search": ["first_name", "last_name", "username", "phone"], "src": "panel_users",
+                  "filter": {"col": "status", "label": "Holati", "opts": ["Faol", "Bloklagan", "Qisman"]},
+                  "cols": [C("tr", "T/r", "ro", 50), C("id", "Telegram ID", "ro"), C("first_name", "Ism"),
+                           C("last_name", "Familiya"), C("username", "Username"), C("phone", "Telefon"),
+                           C("status", "Holati", "ro"), C("bots", "Botlar bo'yicha", "ro"),
+                           C("created_at", "Qo'shilgan", "ro"), C("last_seen", "Oxirgi faollik", "ro")]},
     "products": {"label": "💳 Kredit turlari", "pk": ["key"], "order": "sort.asc,title.asc", "add": True, "del": True,
                  "search": ["title", "key"], "after": "content", "touch": True,
                  "cols": [C("key", "Kalit (lotin, masalan: ipoteka)", "key"), C("sort", "Tartib", "int"), C("emoji", "Emoji", w=60),
@@ -285,7 +289,8 @@ def _table(request: web.Request) -> dict:
 # ── API ───────────────────────────────────────────────────────────────────
 async def api_meta(request: web.Request) -> web.Response:
     return web.json_response({
-        "tables": {k: {kk: v[kk] for kk in ("label", "pk", "add", "del", "cols")} for k, v in TABLES.items()},
+        "tables": {k: {kk: v.get(kk) for kk in ("label", "pk", "add", "del", "cols", "filter")}
+                   for k, v in TABLES.items()},
         "settings": [{"key": k, "label": lbl, "kind": kind} for k, (lbl, _, kind) in content.SETTINGS.items()],
         "media_channel": settings.media_channel_id})
 
@@ -300,10 +305,15 @@ async def api_rows(request: web.Request) -> web.Response:
             ors += [f"{c['name']}.eq.{q}" for c in t["cols"] if c["name"].endswith("id")]
         if ors:
             filters["or"] = f"({','.join(ors)})"
-    rows = await db.select(request.match_info["t"], order=t["order"],
-                           limit=min(int(request.query.get("limit", 200)), 1000),
+    f, fv = t.get("filter"), request.query.get("f", "")
+    if f and fv:
+        if fv not in f["opts"]:
+            raise ValueError("Noto'g'ri filtr")
+        filters[f["col"]] = f"eq.{fv}"
+    src = t.get("src", request.match_info["t"])
+    rows = await db.select(src, order=t["order"], limit=min(int(request.query.get("limit", 200)), 1000),
                            offset=request.query.get("offset", "0"), **filters)
-    return web.json_response({"rows": rows, "total": await db.count(request.match_info["t"], **filters)})
+    return web.json_response({"rows": rows, "total": await db.count(src, **filters)})
 
 
 async def api_update(request: web.Request) -> web.Response:
@@ -353,20 +363,21 @@ async def api_dashboard(request: web.Request) -> web.Response:
     today = datetime.now(TZ).date()
     since = (datetime.now(TZ) - timedelta(days=1)).isoformat()
     week = (datetime.now(TZ) - timedelta(days=7)).isoformat()
-    bots = await db.select_all("bot_user_bots", select="bot,status")
+    # so'rovlar parallel: ketma-ket bo'lsa bosh sahifa ~5 soniya yuklanardi
+    bots, ads, total, phone, day, wk, groups = await asyncio.gather(
+        db.select_all("bot_user_bots", select="bot,status"), reklama.today_rows(),
+        db.count("bot_users"), db.count("bot_users", phone="not.is.null"),
+        db.count("bot_users", created_at=f"gte.{since}"), db.count("bot_users", created_at=f"gte.{week}"),
+        db.count("tg_groups", status="eq.Faol"))
     per_bot: dict[str, dict[str, int]] = {}
     for b in bots:
         per_bot.setdefault(b["bot"], {"Faol": 0, "Bloklagan": 0})[b["status"]] += 1
-    ads = await reklama.today_rows()
     return web.json_response({
         "now": datetime.now(TZ).strftime("%d.%m.%Y %H:%M:%S"),
-        "users": {"total": await db.count("bot_users"),
-                  "phone": await db.count("bot_users", phone="not.is.null"),
-                  "day": await db.count("bot_users", created_at=f"gte.{since}"),
-                  "week": await db.count("bot_users", created_at=f"gte.{week}")},
+        "users": {"total": total, "phone": phone, "day": day, "week": wk},
         "bots": per_bot,
         "staff": len(ads),
-        "groups": await db.count("tg_groups", status="eq.Faol"),
+        "groups": groups,
         "ads_today": [{"id": r["id"], "name": r["name"], "count": r["count"], "goal": r["goal"]} for r in ads],
         "ads_total_today": sum(r["count"] for r in ads),
         "date": today.strftime("%d.%m.%Y")})
@@ -394,6 +405,13 @@ async def api_ads(request: web.Request) -> web.Response:
     return web.json_response(await reklama.sheet_grid(request.query.get("month") or None))
 
 
+async def api_logout(request: web.Request) -> web.Response:
+    """"Chiqish": shu brauzerdagi seans cookie'sini o'chiradi."""
+    resp = web.json_response({"ok": True})
+    resp.del_cookie(COOKIE, path="/panel")
+    return resp
+
+
 def public_url() -> str:
     """Servisning tashqi manzili: PUBLIC_URL, Render yoki Koyeb o'zgaruvchilaridan."""
     url = os.getenv("PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL") or ""
@@ -407,6 +425,7 @@ def setup(app: web.Application) -> None:
     app.middlewares.append(guard)
     app.router.add_get("/panel", page)
     app.router.add_get("/panel/api/meta", api_meta)
+    app.router.add_post("/panel/api/logout", api_logout)
     app.router.add_get("/panel/api/dashboard", api_dashboard)
     app.router.add_route("*", "/panel/api/ads", api_ads)
     app.router.add_route("*", "/panel/api/settings", api_settings)

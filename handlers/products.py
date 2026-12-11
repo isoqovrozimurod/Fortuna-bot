@@ -182,7 +182,7 @@ async def finish(msg: Message, bot: Bot, state: FSMContext, months: int):
     wait = await msg.answer("⏳ Jadval tayyorlanmoqda...")
     try:
         await loan.send_schedules(bot, msg.chat.id, amount, p["rate"], months,
-                                  label=f"{p.get('heading') or p['title']} – {months} oy",
+                                  label=p.get('heading') or p['title'],
                                   footer=f"@{runtime.bot_username}" if runtime.bot_username else "",
                                   grace_days=p.get("grace_days") or 0)
         await msg.answer("✅ Hisob-kitob tayyor!", reply_markup=BACK_KB)
@@ -297,7 +297,7 @@ async def free_rate(msg: Message, bot: Bot, state: FSMContext):
     wait = await msg.answer("⏳ Jadval tayyorlanmoqda...")
     try:
         await loan.send_schedules(bot, msg.chat.id, data["amount"], rate, data["months"],
-                                  label=f"{data['months']} oy | {rate:g}%", show_rate=True)
+                                  label="", show_rate=True)
     except Exception:  # noqa: BLE001
         logger.exception("/kredit jadvali yuborilmadi")
         await msg.answer("❌ Jadvalni tayyorlashda xato. Qayta urinib ko'ring: /kredit")

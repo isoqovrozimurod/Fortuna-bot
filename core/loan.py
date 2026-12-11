@@ -103,9 +103,9 @@ def _body(rows: list[list], amount: float) -> list[list]:
 
 
 def _draw(rows: list[list], title: str, s: int, height: int | None = None) -> Image.Image:
-    """Sarlavha + ustun nomlari + qatorlar. title bo'sh bo'lsa — sarlavhasiz (PDF davomi);
-    height berilsa — sahifa balandligi (PDF)."""
-    body = [_HEADERS] + rows
+    """Sarlavha + ustun nomlari + qatorlar. title bo'sh bo'lsa — sarlavha ham, ustun nomlari
+    ham yo'q (PDF davomi sahifalari); height berilsa — sahifa balandligi (PDF)."""
+    body = ([_HEADERS] if title else []) + rows
     col_w = [w * s for w in _COL_W]
     row_h, pad, title_h, fs = 30 * s, 16 * s, (40 * s if title else 0), 15 * s
     font, bold, big = _font(False, fs), _font(True, fs), _font(True, int(fs * 1.15))
@@ -116,7 +116,7 @@ def _draw(rows: list[list], title: str, s: int, height: int | None = None) -> Im
         draw.text((pad, pad), title, fill="#003366", font=big)
     for ri, row in enumerate(body):
         y, x = pad + title_h + ri * row_h, pad
-        edge = ri == 0 or row[0] == "Jami"
+        edge = row is _HEADERS or row[0] == "Jami"
         for ci, (cell, cw) in enumerate(zip(row, col_w)):
             bg = (_CLR["edge"] if edge else _CLR["pay"] if ci == 3
                   else _CLR["even"] if ri % 2 == 0 else _CLR["white"])
@@ -145,12 +145,12 @@ _PDF_SCALE = 2                  # ~200 dpi: shrift A4 sahifada ~11 pt, sahifa ~0
 
 
 def _render_pdf_sync(rows: list[list], title: str, amount: float) -> bytes:
-    """Jadvalni A4 sahifalarga bo'ladi: sarlavha faqat 1-sahifada, ustun nomlari har sahifada."""
+    """Jadvalni A4 sahifalarga bo'ladi: sarlavha va ustun nomlari faqat 1-sahifada."""
     body, s = _body(rows, amount), _PDF_SCALE
     w = (sum(_COL_W) + 32) * s
     h = round(w * 2 ** 0.5)                                    # A4 nisbati
     first = (h - 32 * s - 40 * s) // (30 * s) - 1              # 1-sahifa qatorlari (sarlavha bilan)
-    per = (h - 32 * s) // (30 * s) - 1                         # keyingi sahifalar (sarlavhasiz)
+    per = (h - 32 * s) // (30 * s)                             # keyingi sahifalar (faqat qatorlar)
     chunks = [body[:first]] + [body[i:i + per] for i in range(first, len(body), per)]
     if len(chunks) > 1 and len(chunks[-1]) == 1:               # "Jami" yolg'iz qolmasin
         chunks[-2:] = [chunks[-2][:-1], chunks[-2][-1:] + chunks[-1]]
@@ -164,10 +164,13 @@ def _render_pdf_sync(rows: list[list], title: str, amount: float) -> bytes:
 async def send_schedules(bot: Bot, chat_id: int, amount: float, rate: float, months: int,
                          label: str, footer: str = "", grace_days: int = 0,
                          show_rate: bool = False) -> None:
-    """Annuitet va differensial jadvallar: 48 oygacha rasm, undan uzuni A4 PDF."""
+    """Annuitet va differensial jadvallar: 48 oygacha rasm, undan uzuni A4 PDF.
+    Sarlavha: [label |] summa | oy | [foiz |] jadval turi. Foiz faqat show_rate bo'lsa
+    (/kredit — foizni foydalanuvchining o'zi kiritgan); kredit turlarida foiz yopiq."""
     loop = asyncio.get_running_loop()
+    head = [label, f"{fmt(amount)} so'm", f"{months} oy", f"{rate:g}%" if show_rate else ""]
     for kind, fn in (("Annuitet", annuity), ("Differensial", differential)):
-        rows, title = fn(amount, rate, months, grace_days), f"{label} | {kind}"
+        rows, title = fn(amount, rate, months, grace_days), " | ".join(x for x in head + [kind] if x)
         if months > PDF_FROM_MONTHS:
             data = await loop.run_in_executor(None, partial(_render_pdf_sync, rows, title, amount))
             file, as_photo = BufferedInputFile(data, filename=f"{kind}_{months}_oy.pdf"), False

@@ -86,7 +86,7 @@ history.replaceState(null,"","/panel"+location.hash);
 try{Telegram.WebApp.ready();Telegram.WebApp.expand();}catch(e){}
 
 const $=s=>document.querySelector(s), esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const fmtN=n=>n==null||n===""?"":Number(n).toLocaleString("ru-RU").replace(/,/g," ");
+const fmtN=n=>{if(n==null||n==="")return "";const [i,f]=String(n).split(".");return i.replace(/\B(?=(\d{3})+(?!\d))/g," ")+(f?"."+f:"");};
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),2600);}
 async function api(path,opt={}){
   const r=await fetch("/panel/api/"+path,{...opt,headers:{"Authorization":"Bearer "+TOKEN,"Content-Type":"application/json"},
@@ -142,49 +142,90 @@ async function Dash(){
   await draw().catch(e=>toast(e.message));every(10000,()=>draw().catch(()=>{}));
 }
 
-/* ── Reklama oylik jadvali ───────────────────── */
+/* ── Reklama: Sheets'dagi "sub_adminlar" ko'rinishi ── */
+const INFO=[["tr","T/r","ro"],["id","Telegram ID","ro"],["username","Username","text"],["first_name","Ism","text"],
+  ["last_name","Familiya","text"],["phone","Telefon raqami","text"],["joined_at","Qo'shilgan sana","ro"],
+  ["status","Holati","sel:Faol,Chiqib ketdi"],["birthday","Birthday","date"]];
+const dmy=v=>v?v.slice(0,10).split("-").reverse().join("."):"";
+const dtm=v=>{if(!v)return "";const d=new Date(v);return isNaN(d)?v:d.toLocaleDateString("ru-RU")+" "+d.toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit"});};
 async function Ads(){
-  const pending={};let month=new Date().toISOString().slice(0,7), editing=false;
-  VIEW={dirty:()=>Object.keys(pending).length>0};
+  const P={staff:{},days:{},months:{}};let month=new Date().toISOString().slice(0,7),editing=false,D=null;
+  const cnt=()=>Object.values(P.staff).reduce((s,o)=>s+Object.keys(o).length,0)+Object.keys(P.days).length+Object.keys(P.months).length;
+  VIEW={dirty:()=>cnt()>0};
   $("#main").innerHTML=`<div class="bar"><input type="month" id="m" value="${month}">
     <button class="btn pri" id="save" disabled>💾 Saqlash</button><button class="btn" id="undo" disabled>Bekor</button>
-    <span class="mute">Katakni bosib sonni to'g'rilash mumkin. 🟩 reja bajarilgan · 🟨 qisman · 🟥 yo'q</span></div><div class="wrap ads" id="w"></div>`;
-  const draw=async()=>{
-    if(editing||VIEW.dirty())return;
-    const d=await api("ads?month="+month);stamp();
-    const head=d.days.map(x=>`<th class="num">${x.slice(8)}</th>`).join("");
-    const totals=d.days.map(x=>d.rows.reduce((s,r)=>s+(r.days[x]||0),0));
-    $("#w").innerHTML=`<table><thead><tr><th class="stick">Xodim</th>${head}<th class="num">Jami</th></tr></thead><tbody>
-      ${d.rows.map(r=>`<tr><td class="stick">${esc(r.name)} ${r.status!=="Faol"?'<span class="tag">'+esc(r.status)+'</span>':""}</td>
-        ${d.days.map(x=>{const v=r.days[x]||0,g=r.birthday&&r.birthday.slice(5)===x.slice(5)?3:2;
-          return `<td class="d ${v>=g?"c-ok":v>0?"c-mid":"c-bad"}" data-s="${r.id}" data-d="${x}">${v||""}</td>`}).join("")}
-        <td class="num"><b>${r.total}</b></td></tr>`).join("")}
-      <tr><td class="stick"><b>Jami</b></td>${totals.map(t=>`<td class="num"><b>${t||""}</b></td>`).join("")}
-      <td class="num"><b>${totals.reduce((a,b)=>a+b,0)}</b></td></tr></tbody></table>`;
+    <span class="mute">Har qanday katakni bosib tahrirlang. Kunlar: 🟩 reja bajarilgan · 🟨 qisman · 🟥 yo'q. Tanlangan oy kunlarga yoyiladi.</span></div><div class="wrap ads" id="w"></div>`;
+  const val=(r,kind,key)=>kind==="i"?(P.staff[r.id]&&key in P.staff[r.id]?P.staff[r.id][key]:r[key])
+    :kind==="d"?((r.id+"|"+key) in P.days?P.days[r.id+"|"+key]:(r.days[key]||0))
+    :((r.id+"|"+key) in P.months?P.months[r.id+"|"+key]:(r.months[key]||0));
+  const draw=()=>{
+    const d=D;let head=INFO.map(([k,l],i)=>`<th class="${i<4?"fz":""} ${k==="tr"?"num":""}">${l}</th>`).join("");
+    const cols=[];
+    for(const m of d.months){
+      if(m===d.month){d.days.forEach(x=>cols.push(["d",x,x.slice(8)+"."+x.slice(5,7)]));cols.push(["t",m,d.labels[m]+" (jami)"]);}
+      else cols.push(["m",m,d.labels[m]]);
+    }
+    head+=cols.map(c=>`<th class="num">${esc(c[2])}</th>`).join("");
+    const sums=cols.map(()=>0);
+    const body=d.rows.map(r=>{
+      const bd=r.birthday?r.birthday.slice(5):"";
+      let tds=INFO.map(([k,,kind],i)=>{const v=val(r,"i",k),dirty=P.staff[r.id]&&k in P.staff[r.id];
+        const txt=k==="joined_at"?dtm(v):k==="birthday"?dmy(v):k==="username"&&v?"@"+v:v;
+        return `<td class="${i<4?"fz":""} ${kind!=="ro"?"ed":""} ${dirty?"dirty":""} ${k==="tr"?"num":""}" data-k="i" data-f="${k}" data-s="${r.id}">${k==="status"&&v!=="Faol"?'<span class="tag">'+esc(v)+'</span>':esc(txt??"")}</td>`;}).join("");
+      tds+=cols.map((c,ci)=>{
+        if(c[0]==="t"){const t=d.days.reduce((s,x)=>s+Number(val(r,"d",x)),0);sums[ci]+=t;return `<td class="num"><b>${fmtN(t)}</b></td>`;}
+        const v=Number(val(r,c[0],c[1])),dirty=(r.id+"|"+c[1]) in (c[0]==="d"?P.days:P.months);sums[ci]+=v;
+        if(c[0]==="d"){const g=bd===c[1].slice(5)?d.bday_target:d.target;
+          return `<td class="d ed ${v>=g?"c-ok":v>0?"c-mid":r.status==="Faol"?"c-bad":""} ${dirty?"dirty":""}" data-k="d" data-f="${c[1]}" data-s="${r.id}">${v?fmtN(v):""}</td>`;}
+        const lock=r.locked.includes(c[1]);
+        return `<td class="num ${lock?"":"ed"} ${dirty?"dirty":""}" data-k="m" data-f="${c[1]}" data-s="${r.id}" ${lock?'title="Kunlar orqali tahrirlanadi"':""}>${v?fmtN(v):""}</td>`;}).join("");
+      return `<tr>${tds}</tr>`;}).join("");
+    const foot=`<tr><td class="fz" colspan="1"></td>${INFO.slice(1).map((x,i)=>`<td class="${i<3?"fz":""}">${i===2?"<b>Jami</b>":""}</td>`).join("")}${sums.map(t=>`<td class="num"><b>${t?fmtN(t):""}</b></td>`).join("")}</tr>`;
+    $("#w").innerHTML=`<table><thead><tr>${head}</tr></thead><tbody>${body}${foot}</tbody></table>`;
+    freeze();
   };
-  const upd=()=>{const n=Object.keys(pending).length;$("#save").disabled=$("#undo").disabled=!n;$("#save").textContent=n?`💾 Saqlash (${n})`:"💾 Saqlash";};
+  const freeze=()=>{if(innerWidth<900)return;const tr=$("#w tr");if(!tr)return;let x=0;const lefts=[];
+    [...tr.children].slice(0,4).forEach(th=>{lefts.push(x);x+=th.offsetWidth;});
+    document.querySelectorAll("#w tr").forEach(row=>[...row.children].slice(0,4).forEach((c,i)=>{if(c.classList.contains("fz")){c.style.position="sticky";c.style.left=lefts[i]+"px";c.style.zIndex=c.tagName==="TH"?3:1;c.style.background="var(--card)";}}));};
+  const load=async force=>{if(!force&&(editing||VIEW.dirty()))return;D=await api("ads?month="+month);stamp();draw();};
+  const upd=()=>{const n=cnt();$("#save").disabled=$("#undo").disabled=!n;$("#save").textContent=n?`💾 Saqlash (${n})`:"💾 Saqlash";};
   $("#w").onclick=e=>{
-    const td=e.target.closest("td.d");if(!td||td.querySelector("input"))return;
-    editing=true;const old=td.textContent.trim();td.innerHTML=`<input type="number" min="0" max="500" value="${old}">`;
-    const inp=td.querySelector("input");inp.focus();inp.select();
-    const done=keep=>{editing=false;const v=keep?inp.value.trim():old;td.textContent=v;
-      if(keep&&v!==old){pending[td.dataset.s+"|"+td.dataset.d]=Number(v||0);td.classList.add("dirty");upd();}};
-    inp.onblur=()=>done(true);inp.onkeydown=ev=>{if(ev.key==="Enter")inp.blur();if(ev.key==="Escape"){inp.onblur=null;done(false);}};
+    const td=e.target.closest("td.ed");if(!td||td.querySelector("input,select"))return;
+    const r=D.rows.find(x=>String(x.id)===td.dataset.s),k=td.dataset.k,f=td.dataset.f;
+    const info=k==="i"?INFO.find(x=>x[0]===f):null,cur=val(r,k,f);editing=true;
+    td.innerHTML=info&&info[2].startsWith("sel:")?`<select>${info[2].slice(4).split(",").map(o=>`<option ${o===cur?"selected":""}>${o}</option>`).join("")}</select>`
+      :info&&info[2]==="date"?`<input type="date" value="${esc(cur||"")}">`
+      :`<input ${k!=="i"?'type="number" min="0"':""} value="${esc(cur??"")}">`;
+    const inp=td.querySelector("input,select");inp.focus();if(inp.select)inp.select();
+    const done=keep=>{editing=false;
+      if(keep){let v=inp.value.trim();
+        if(k==="i"){if(f==="username")v=v.replace(/^@/,"");const orig=r[f]??"";
+          if(v!==String(orig))(P.staff[r.id]=P.staff[r.id]||{})[f]=v;else if(P.staff[r.id]){delete P.staff[r.id][f];if(!Object.keys(P.staff[r.id]).length)delete P.staff[r.id];}}
+        else{const n=Number(v||0),key=r.id+"|"+f,store=k==="d"?P.days:P.months,orig=k==="d"?(r.days[f]||0):(r.months[f]||0);
+          if(n!==orig)store[key]=n;else delete store[key];}}
+      draw();upd();};
+    inp.onblur=()=>done(true);if(inp.tagName==="SELECT")inp.onchange=()=>inp.blur();
+    inp.onkeydown=ev=>{if(ev.key==="Enter")inp.blur();if(ev.key==="Escape"){inp.onblur=null;done(false);}};
   };
   $("#save").onclick=async()=>{
-    try{for(const [k,v] of Object.entries(pending)){const [s,d]=k.split("|");await api("ads",{method:"PUT",body:{staff_id:s,day:d,count:v}});delete pending[k];}
-      toast("✅ Saqlandi");}catch(e){toast("❌ "+e.message);}upd();draw();
+    try{
+      for(const [id,o] of Object.entries(P.staff)){await api(`rows/staff/${id}`,{method:"PATCH",body:o});delete P.staff[id];}
+      for(const [key,v] of Object.entries(P.days)){const [s,d]=key.split("|");await api("ads",{method:"PUT",body:{staff_id:s,day:d,count:v}});delete P.days[key];}
+      for(const [key,v] of Object.entries(P.months)){const [s,m]=key.split("|");await api("ads",{method:"PUT",body:{staff_id:s,month:m,total:v}});delete P.months[key];}
+      toast("✅ Saqlandi");}catch(e){toast("❌ "+e.message);}
+    upd();load(true);
   };
-  $("#undo").onclick=()=>{for(const k in pending)delete pending[k];upd();draw();};
-  $("#m").onchange=e=>{if(VIEW.dirty()&&!confirm("Saqlanmagan o'zgarishlar tashlansinmi?"))return;for(const k in pending)delete pending[k];upd();month=e.target.value;draw();};
-  await draw().catch(e=>toast(e.message));every(20000,()=>draw().catch(()=>{}));
+  $("#undo").onclick=()=>{P.staff={};P.days={};P.months={};upd();draw();};
+  $("#m").onchange=e=>{if(VIEW.dirty()&&!confirm("Saqlanmagan o'zgarishlar tashlansinmi?")){e.target.value=month;return;}
+    P.staff={};P.days={};P.months={};upd();month=e.target.value||month;load(true).catch(er=>toast(er.message));};
+  await load(true).catch(e=>toast(e.message));every(20000,()=>load().catch(()=>{}));
 }
 
 /* ── Umumiy jadval: ko'rish + joyida tahrirlash ── */
 function show(c,v){
   if(v==null||v==="")return "";
   if(c.kind==="bool")return v?"✅":"▫️";
-  if(c.kind==="money")return fmtN(v);
+  if(["money","int","float"].includes(c.kind))return fmtN(v);
   if(c.kind==="date")return v.split("-").reverse().join(".");
   if(/_at$/.test(c.name))return new Date(v).toLocaleString("uz",{dateStyle:"short",timeStyle:"short"});
   return esc(v);

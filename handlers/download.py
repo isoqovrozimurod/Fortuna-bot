@@ -2,7 +2,7 @@
 
 Sheets o'rniga ko'rish usullari:
   1) Supabase -> Table Editor -> "hisobot" sxemasi (o'zbekcha ustunli tayyor jadvallar);
-  2) /download -> "📦 Hammasi (Excel)" — har varaq formatlangan, filtr va qotirilgan sarlavha bilan;
+  2) /download -> "📦 Hammasi (Excel)" — har varaq formatlangan, qotirilgan sarlavha bilan;
   3) Kunlik hisobot — har kuni 08:00 da shu Excel bosh adminga keladi (shu menyuda yoqiladi).
 """
 from __future__ import annotations
@@ -58,20 +58,29 @@ async def staff_sheet():
 
 
 async def ads_sheet():
-    """Sheets'dagidek: xodim × joriy oy kunlari + jami."""
-    today = datetime.now(TZ).date()
-    first = today.replace(day=1)
-    counts = await db.select_all("ad_counts", day=f"gte.{first.isoformat()}")
-    grid: dict[int, dict[int, int]] = {}
-    for c in counts:
-        grid.setdefault(c["staff_id"], {})[date.fromisoformat(c["day"]).day] = c["count"]
+    """Sheets'dagi "sub_adminlar" tuzilishi: xodim ma'lumotlari, oylar jami, joriy oy kunlari."""
+    from handlers import reklama
+    g = await reklama.sheet_grid()
+    head = ["T/r", "Telegram ID", "Username", "Ism", "Familiya", "Telefon raqami", "Qo'shilgan sana", "Holati",
+            "Birthday"]
+    cols: list[tuple[str, str]] = []
+    for m in g["months"]:
+        if m == g["month"]:
+            cols += [("d", d) for d in g["days"]] + [("t", m)]
+        else:
+            cols.append(("m", m))
+    head += [date.fromisoformat(v).strftime("%d.%m.%Y") if k == "d" else
+             g["labels"][v] + (" (jami)" if k == "t" else "") for k, v in cols]
     rows = []
-    for s in await db.select_all("staff", order="joined_at.asc"):
-        days = grid.get(s["id"], {})
-        name = f"{s.get('first_name') or ''} {s.get('last_name') or ''}".strip()
-        rows.append([name, s["status"], *[days.get(d, 0) for d in range(1, today.day + 1)], sum(days.values())])
-    rows.sort(key=lambda r: -r[-1])
-    return ["Xodim", "Holati", *[f"{d:02d}.{today:%m}" for d in range(1, today.day + 1)], "Jami"], rows
+    for r in g["rows"]:
+        bd = date.fromisoformat(r["birthday"]).strftime("%d.%m.%Y") if r.get("birthday") else ""
+        line = [r["tr"], r["id"], f"@{r['username']}" if r["username"] else "", r["first_name"], r["last_name"],
+                r["phone"], _dt(r["joined_at"]), r["status"], bd]
+        for k, v in cols:
+            n = r["days"].get(v, 0) if k == "d" else sum(r["days"].values()) if k == "t" else r["months"].get(v, 0)
+            line.append(n or None)
+        rows.append(line)
+    return head, rows
 
 
 async def groups_sheet():
@@ -102,11 +111,16 @@ async def products_sheet():
 SHEETS = {
     "users": ("👥 Foydalanuvchilar", users_sheet),
     "staff": ("🛡 Xodimlar", staff_sheet),
-    "ads": ("📸 Reklama (joriy oy)", ads_sheet),
+    "ads": ("📸 Reklama", ads_sheet),
     "groups": ("👥 Guruhlar", groups_sheet),
     "branches": ("🏢 Filiallar", branches_sheet),
     "products": ("💳 Kredit turlari", products_sheet),
 }
+
+
+# Raqamlar probel bilan: 1 000 · 25 052 · 124 254 256 (Excel tili qanday bo'lishidan qat'i nazar)
+NUM_FMT = '[>=1000000]# ### ##0;[>=1000]# ##0;0'
+PLAIN_NUMBERS = {"T/r", "Telegram ID", "Chat ID", "Tartib"}
 
 
 def to_xlsx(sheets: list[tuple[str, list[str], list[list]]]) -> bytes:
@@ -125,9 +139,12 @@ def to_xlsx(sheets: list[tuple[str, list[str], list[list]]]) -> bytes:
         for cell in ws[1]:
             cell.fill, cell.font = head_fill, head_font
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.freeze_panes = "B2" if title.startswith("Reklama") else "A2"
-        if rows:
-            ws.auto_filter.ref = ws.dimensions
+        ws.freeze_panes = "E2" if title.startswith("Reklama") else "A2"
+        plain = {i for i, h in enumerate(headers, 1) if h in PLAIN_NUMBERS}      # ID, T/r — formatsiz
+        for row in ws.iter_rows(min_row=2):
+            for cell in row:
+                if cell.column not in plain and isinstance(cell.value, int) and not isinstance(cell.value, bool):
+                    cell.number_format = NUM_FMT                                 # 1 000 / 124 254 256
         for i, h in enumerate(headers, 1):
             width = max([len(str(h))] + [len(str(r[i - 1])) for r in rows[:500] if i - 1 < len(r)])
             ws.column_dimensions[get_column_letter(i)].width = min(max(width + 2, 6), 45)

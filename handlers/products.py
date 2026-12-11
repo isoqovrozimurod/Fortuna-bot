@@ -205,14 +205,20 @@ CANCEL_KB = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="❌ Bekor qilish", 
 
 
 async def invite_text(user_id: int, left: int) -> tuple[str, InlineKeyboardMarkup]:
-    _, per_ref = await referral.limits()
     invited = await referral.invited_count(user_id)
+    kb = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="📤 Do'stlarga yuborish", url=referral.share_url(user_id))]])
+    if is_admin(user_id):                     # admin: hamma imkoniyat ochiq, taklif ixtiyoriy
+        bonus = await referral.admin_bonus()
+        return (f"🧮 Siz uchun kalkulyator <b>cheklovsiz</b>. Taklif qilish majburiy emas.\n\n"
+                f"🎁 Havolangiz orqali kirib, raqamini tasdiqlagan har bir yangi foydalanuvchiga "
+                f"<b>+{bonus}</b> bonus imkoniyat beriladi.\n\n"
+                f"👥 Taklif qilganlaringiz: <b>{invited}</b>\n🔗 Havolangiz:\n{referral.link(user_id)}"), kb
+    _, per_ref = await referral.limits()
     head = (f"🧮 Sizda <b>{left}</b> ta hisoblash imkoniyati bor." if left > 0 else
             "🧮 <b>Hisoblash imkoniyatlaringiz tugadi.</b>")
     text = (f"{head}\n\n🎁 Har bir do'stingizni taklif qilsangiz — <b>+{per_ref}</b> imkoniyat.\n"
             "Do'stingiz havolangiz orqali botga kirib, raqamini tasdiqlashi kerak.\n\n"
             f"👥 Siz taklif qilganlar: <b>{invited}</b>\n🔗 Havolangiz:\n{referral.link(user_id)}")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="📤 Do'stlarga yuborish", url=referral.share_url(user_id))]])
     return text, kb
 
 

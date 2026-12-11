@@ -54,9 +54,10 @@ async def register(user, revive: bool = False) -> bool:
            "last_name": parts[1] if len(parts) > 1 else ""}
     try:
         existed = bool(await db.select("staff", select="id", id=f"eq.{user.id}"))
-        if revive:
-            row["status"] = "Faol"
-        await db.upsert("staff", row, on_conflict="id", ignore=not revive)
+        if existed and revive:      # qaytgan xodim: admin tahrirlagan ism-familiya saqlanadi
+            await db.update("staff", {"status": "Faol"}, id=f"eq.{user.id}")
+        elif not existed:
+            await db.upsert("staff", row, on_conflict="id", ignore=True)
         _known.add(user.id)
         if not existed:
             await staff_ids(force=True)
@@ -173,6 +174,62 @@ async def on_screenshot(msg: Message, bot: Bot):
 async def on_group_message(msg: Message):
     """Guruhga yozgan har kim xodimlar ro'yxatiga tushadi (buyruqlar chetlab o'tiladi)."""
     await register(msg.from_user)
+
+
+# ── Sheets'dagidek jadval (panel va /download uchun) ──────────────────────
+MONTHS_UZ = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
+             "Iyul", "Avgust", "Sentyabr", "Oktyabr", "Noyabr", "Dekabr"]
+
+
+def month_label(ym: str) -> str:
+    return f"{MONTHS_UZ[int(ym[5:7]) - 1]} {ym[:4]}"
+
+
+async def sheet_grid(month: str | None = None) -> dict:
+    """Xodimlar × (o'tgan oylar jami + tanlangan oy kunlari), Sheets'dagi "sub_adminlar" tartibida.
+
+    Oy jami: shu oyda kunlik yozuv bo'lsa — kunlar yig'indisi (kunlar orqali tahrirlanadi),
+    bo'lmasa — ad_monthly_archive (Sheets'dan ko'chirilgan "Mart 2026" kabi ustunlar).
+    """
+    today = now().date()
+    month = month or today.strftime("%Y-%m")
+    first = date.fromisoformat(month + "-01")
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    staff = await db.select_all("staff", order="joined_at.asc,id.asc")
+    counts = await db.select_all("ad_counts")
+    archive = await db.select_all("ad_monthly_archive")
+    days_of: dict[int, dict[str, int]] = {}
+    by_month: dict[tuple[int, str], int] = {}
+    for c in counts:
+        days_of.setdefault(c["staff_id"], {})[c["day"]] = c["count"]
+        k = (c["staff_id"], c["day"][:7])
+        by_month[k] = by_month.get(k, 0) + c["count"]
+    arch = {(a["staff_id"], a["month"][:7]): a["total"] for a in archive}
+    months = sorted({k[1] for k in by_month} | {k[1] for k in arch} | {month, today.strftime("%Y-%m")})
+    last = min(nxt - timedelta(days=1), today) if first <= today else nxt - timedelta(days=1)
+    days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+    rows = []
+    for i, s in enumerate(staff, 1):
+        sid = s["id"]
+        totals_ = {m: by_month[(sid, m)] if (sid, m) in by_month else arch.get((sid, m), 0) for m in months}
+        rows.append({"tr": i, "id": sid, "username": s.get("username") or "", "first_name": s.get("first_name") or "",
+                     "last_name": s.get("last_name") or "", "phone": s.get("phone") or "",
+                     "joined_at": s.get("joined_at"), "status": s["status"], "birthday": s.get("birthday"),
+                     "months": totals_, "days": {d: v for d, v in days_of.get(sid, {}).items() if d[:7] == month},
+                     "locked": sorted(m for (x, m) in by_month if x == sid)})
+    return {"month": month, "months": months, "labels": {m: month_label(m) for m in months},
+            "days": days, "rows": rows, "target": DAILY_TARGET, "bday_target": BIRTHDAY_TARGET}
+
+
+async def set_month_total(staff_id: int, month: str, total: int) -> None:
+    """O'tgan oy jamisini qo'lda to'g'rilash (kunlik yozuvi yo'q oylar uchun)."""
+    first = date.fromisoformat(month + "-01")
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    if await db.select("ad_counts", select="day", staff_id=f"eq.{staff_id}", day=f"gte.{first}",
+                       **{"and": f"(day.lt.{nxt})"}, limit=1):
+        raise ValueError("Bu oyda kunlik sonlar bor — kunlar orqali tahrirlang")
+    await db.upsert("ad_monthly_archive", {"staff_id": staff_id, "month": first.isoformat(), "total": total},
+                    on_conflict="staff_id,month")
 
 
 # ── Statistika ────────────────────────────────────────────────────────────

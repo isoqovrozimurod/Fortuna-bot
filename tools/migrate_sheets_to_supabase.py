@@ -82,7 +82,7 @@ def _id(v: str) -> int | None:
 
 def _dt(v: str) -> str | None:
     v = v.strip()
-    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+    for fmt in ("%d.%m.%Y %H:%M:%S", "%d.%m.%Y %H:%M", "%d.%m.%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
             return datetime.strptime(v, fmt).replace(tzinfo=TZ).isoformat()
         except ValueError:

@@ -1,8 +1,10 @@
 """Taklif (referral) tizimi va /kredit kalkulyatori limiti.
 
 Qoida: har bir foydalanuvchiga 1 marta tekin; har bir taklif qilgan odami uchun +3.
+Adminlar uchun cheklov yo'q, taklif qilish ixtiyoriy. Admin havolasi orqali kelgan
+foydalanuvchiga esa +5 bonus beriladi (calc_admin_ref).
 Raqamlar bosh admin tomonidan /tahrir yoki web paneldagi Sozlamalardan o'zgartiriladi
-(calc_free, calc_per_ref). Adminlar uchun cheklov yo'q.
+(calc_free, calc_per_ref, calc_admin_ref).
 
 Taklif qachon hisoblanadi: yangi odam https://t.me/<bot>?start=ref_<id> havolasi
 orqali kirib, telefon raqamini tasdiqlaganda (soxta akkauntlar bilan aldashning oldini oladi).
@@ -10,6 +12,7 @@ orqali kirib, telefon raqamini tasdiqlaganda (soxta akkauntlar bilan aldashning 
 from __future__ import annotations
 
 import contextlib
+import html
 import logging
 from urllib.parse import quote
 
@@ -59,8 +62,22 @@ async def capture(user: User, text: str | None) -> None:
         logger.error("Taklif yozilmadi (%s -> %s): %s", inviter, user.id, e)
 
 
+async def admin_bonus() -> int:
+    try:
+        return max(int(str(await content.get("calc_admin_ref")).strip()), 0)
+    except ValueError:
+        return 5
+
+
+async def add_bonus(user_id: int, n: int) -> None:
+    rows = await db.select("calc_quota", select="bonus", user_id=f"eq.{user_id}")
+    await db.upsert("calc_quota", {"user_id": user_id, "bonus": (rows[0]["bonus"] if rows else 0) + n},
+                    on_conflict="user_id")
+
+
 async def confirm(bot: Bot, user: User) -> None:
-    """Telefon tasdiqlanganda: taklif hisobga olinadi va taklif qilganga xabar boradi."""
+    """Telefon tasdiqlanganda: taklif hisobga olinadi va taklif qilganga xabar boradi.
+    Taklif qilgan admin bo'lsa — yangi foydalanuvchining o'ziga bonus beriladi."""
     try:
         rows = await db.update("referrals", {"confirmed": True}, returning=True,
                                invited_id=f"eq.{user.id}", confirmed="eq.false")
@@ -70,10 +87,24 @@ async def confirm(bot: Bot, user: User) -> None:
     if not rows:
         return
     inviter = rows[0]["inviter_id"]
+    if is_admin(inviter):
+        bonus = await admin_bonus()
+        try:
+            await add_bonus(user.id, bonus)
+        except DBError as e:
+            logger.error("Admin taklif bonusi yozilmadi (%s): %s", user.id, e)
+            return
+        with contextlib.suppress(Exception):
+            await bot.send_message(user.id, f"🎁 Sizga kredit kalkulyatori uchun <b>+{bonus}</b> bonus imkoniyat "
+                                            "berildi!\n\nHisoblash: /kredit")
+        with contextlib.suppress(Exception):
+            await bot.send_message(inviter, f"🎉 Havolangiz orqali <b>{html.escape(user.full_name)}</b> qo'shildi. "
+                                            f"Unga <b>+{bonus}</b> imkoniyat berildi.")
+        return
     _, per_ref = await limits()
     left = await remaining(inviter)
     with contextlib.suppress(Exception):
-        await bot.send_message(inviter, f"🎉 Siz taklif qilgan <b>{user.full_name}</b> botga qo'shildi!\n"
+        await bot.send_message(inviter, f"🎉 Siz taklif qilgan <b>{html.escape(user.full_name)}</b> botga qo'shildi!\n"
                                         f"🧮 Kalkulyatorga <b>+{per_ref}</b> imkoniyat qo'shildi. "
                                         f"Hozir: <b>{left}</b> ta.\n\nHisoblash: /kredit")
 

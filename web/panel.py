@@ -373,31 +373,25 @@ async def api_dashboard(request: web.Request) -> web.Response:
 
 
 async def api_ads(request: web.Request) -> web.Response:
-    """Sheets'dagidek oylik jadval: xodim × kun. PUT — katakni qo'lda to'g'rilash."""
+    """Sheets'dagidek jadval: xodim ma'lumotlari × oylar jami × tanlangan oy kunlari.
+    PUT {staff_id, day, count} — kunni, {staff_id, month, total} — o'tgan oy jamisini to'g'rilash."""
+    from handlers import reklama
     if request.method == "PUT":
         body = await request.json()
-        day, staff_id, count = date.fromisoformat(body["day"]), int(body["staff_id"]), int(body["count"])
-        if count < 0 or count > 500:
-            raise ValueError("Son 0..500 oralig'ida bo'lsin")
-        await db.upsert("ad_counts", {"staff_id": staff_id, "day": day.isoformat(), "count": count},
-                        on_conflict="staff_id,day")
+        staff_id = int(body["staff_id"])
+        n = int(body.get("count", body.get("total", 0)) or 0)
+        if n < 0 or n > 100_000:
+            raise ValueError("Son 0 dan kichik bo'lmasin")
+        if body.get("month"):
+            await reklama.set_month_total(staff_id, str(body["month"])[:7], n)
+        else:
+            if n > 500:
+                raise ValueError("Kunlik son 0..500 oralig'ida bo'lsin")
+            day = date.fromisoformat(body["day"])
+            await db.upsert("ad_counts", {"staff_id": staff_id, "day": day.isoformat(), "count": n},
+                            on_conflict="staff_id,day")
         return web.json_response({"ok": True})
-    month = request.query.get("month") or datetime.now(TZ).strftime("%Y-%m")
-    first = date.fromisoformat(month + "-01")
-    nxt = (first + timedelta(days=32)).replace(day=1)
-    counts = await db.select_all("ad_counts", day=f"gte.{first}", **{"and": f"(day.lt.{nxt})"})
-    staff = await db.select_all("staff", order="joined_at.asc")
-    grid: dict[int, dict[str, int]] = {}
-    for c in counts:
-        grid.setdefault(c["staff_id"], {})[c["day"]] = c["count"]
-    last = min(nxt - timedelta(days=1), datetime.now(TZ).date()) if first <= datetime.now(TZ).date() else nxt - timedelta(days=1)
-    days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
-    rows = [{"id": s["id"], "name": f"{s.get('first_name') or ''} {s.get('last_name') or ''}".strip() or str(s["id"]),
-             "status": s["status"], "birthday": s.get("birthday"), "days": grid.get(s["id"], {}),
-             "total": sum(grid.get(s["id"], {}).values())} for s in staff
-            if s["status"] != "Chiqib ketdi" or grid.get(s["id"])]
-    rows.sort(key=lambda r: -r["total"])
-    return web.json_response({"month": month, "days": days, "rows": rows, "target": 2})
+    return web.json_response(await reklama.sheet_grid(request.query.get("month") or None))
 
 
 def public_url() -> str:

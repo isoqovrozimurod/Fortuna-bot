@@ -1,0 +1,447 @@
+"""Reklama nazorati: xodimlar GROUP_ID guruhiga reklama screenshotini tashlaydi, bot hisoblaydi.
+
+Avval Google Sheets'da har kun uchun ustun ochilardi (to'lib qolgan, sekin, tozalash kerak edi).
+Endi: staff (xodimlar), ad_counts (kunlik son), ad_events (har bir rasm) jadvallari.
+  • Ikkala bot ham guruhda bo'lsa — bir rasm bir marta sanaladi (ad_register, atomik).
+  • Bir rasm bir kunda qayta yuborilsa — "dublikat" deyiladi.
+  • Sana ustunlari, tozalash, oylik birlashtirish kerak emas (/reklama_tozala olib tashlandi).
+Ko'rish: web panel (/panel), Supabase -> hisobot.reklama_joriy_oy, yoki /download.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import html
+import logging
+import random
+from datetime import date, datetime, timedelta
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramForbiddenError
+from aiogram.filters import IS_MEMBER, IS_NOT_MEMBER, ChatMemberUpdatedFilter, Command
+from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
+
+from core.auth import IsAdmin, IsHeadAdmin, staff_ids
+from core.config import TZ, settings
+from core.db import DBError, db
+
+logger = logging.getLogger(__name__)
+router = Router()
+
+CHANNEL_LINK = "https://t.me/FORTUNABIZNES_GALLAOROL"
+DAILY_TARGET, BIRTHDAY_TARGET = 2, 3
+LEFT = "Chiqib ketdi"
+
+
+def now() -> datetime:
+    return datetime.now(TZ)
+
+
+def in_group(m: Message) -> bool:
+    return bool(settings.group_id) and m.chat.id == settings.group_id
+
+
+# ── Xodimlar ──────────────────────────────────────────────────────────────
+_known: set[int] = set()
+
+
+async def register(user, revive: bool = False) -> bool:
+    """Xodimni ro'yxatga oladi. True — yangi qo'shildi."""
+    if user is None or user.is_bot or (user.id in _known and not revive):
+        return False
+    parts = (user.full_name or "").split(" ", 1)
+    row = {"id": user.id, "username": user.username, "first_name": parts[0],
+           "last_name": parts[1] if len(parts) > 1 else ""}
+    try:
+        existed = bool(await db.select("staff", select="id", id=f"eq.{user.id}"))
+        if revive:
+            row["status"] = "Faol"
+        await db.upsert("staff", row, on_conflict="id", ignore=not revive)
+        _known.add(user.id)
+        if not existed:
+            await staff_ids(force=True)
+        return not existed
+    except DBError as e:
+        logger.error("Xodim saqlanmadi (%s): %s", user.id, e)
+        return False
+
+
+async def active_staff() -> list[dict]:
+    return await db.select_all("staff", status=f"neq.{LEFT}", order="joined_at.asc")
+
+
+def name_of(s: dict) -> str:
+    return f"{s.get('first_name') or ''} {s.get('last_name') or ''}".strip() or "Noma'lum"
+
+
+def mention(uid, name: str) -> str:
+    return f'<a href="tg://user?id={uid}">{html.escape(name or "Xodim")}</a>'
+
+
+def is_birthday(s: dict, day: date | None = None) -> bool:
+    bd, d = s.get("birthday"), day or now().date()
+    return bool(bd) and bd[5:10] == d.strftime("%m-%d")
+
+
+def target(s: dict) -> int:
+    return BIRTHDAY_TARGET if is_birthday(s) else DAILY_TARGET
+
+
+def bar(count: int, goal: int, width: int = 10) -> str:
+    ratio = min(count / goal, 1.0) if goal else 0
+    fill = round(ratio * width)
+    return ("🟩" if ratio >= 1 else "🟨" if ratio >= 0.5 else "🟥") * fill + "⬜" * (width - fill)
+
+
+async def send_long(bot: Bot, chat_id: int, text: str) -> None:
+    while text:
+        cut = len(text) if len(text) <= 3800 else (text.rfind("\n", 0, 3800) if text.rfind("\n", 0, 3800) > 0 else 3800)
+        await bot.send_message(chat_id, text[:cut], disable_web_page_preview=True)
+        text = text[cut:].lstrip("\n")
+
+
+@router.chat_member(ChatMemberUpdatedFilter(IS_NOT_MEMBER >> IS_MEMBER))
+async def on_join(event: ChatMemberUpdated):
+    if event.chat.id == settings.group_id:
+        await register(event.new_chat_member.user, revive=True)
+
+
+@router.chat_member(ChatMemberUpdatedFilter(IS_MEMBER >> IS_NOT_MEMBER))
+async def on_leave(event: ChatMemberUpdated):
+    u = event.new_chat_member.user
+    if event.chat.id == settings.group_id and not u.is_bot:
+        with contextlib.suppress(DBError):
+            await db.update("staff", {"status": LEFT}, id=f"eq.{u.id}")
+            await staff_ids(force=True)
+
+
+# ── Screenshot hisoblash ──────────────────────────────────────────────────
+_last_reply: dict[int, int] = {}
+DONE_MSGS = ["✦ Tizim qayd etdi: kunlik vazifa bajarildi. Faoliyat hisobga olindi.",
+             "✦ Nazorat tizimi: reja yopildi. Xodim faoliyati — normada.",
+             "✦ Tizim hisobi: bugungi majburiyat bajarildi. Natija bazaga yozildi."]
+OVER_MSGS = ["✦ Tizim qayd etdi: reja oshib ketdi. Qo'shimcha faoliyat hisobga olindi.",
+             "✦ Monitoring: rejadan ortiq natija. Siz bugun tizimda lider holatdasiz.",
+             "✦ Tizim: kunlik norma oshib ketdi. Bunday xodimlar alohida e'tiborga olinadi."]
+LOW_MSGS = ["⚡ Tizim ogohlantiradi: vazifa bajarilmagan. Holat — qizil.",
+            "⚡ Diqqat: bajarilmagan vazifalar oy reytingida avtomatik hisoblanadi.",
+            "⚡ Nazorat tizimi: faolsizlik aniqlandi. Keyingi tekshiruvda holat qayta baholanadi."]
+
+
+def is_image(m: Message) -> bool:
+    return bool(m.photo) or bool(m.document and (m.document.mime_type or "").startswith("image/"))
+
+
+@router.message(F.func(in_group), F.func(is_image))
+async def on_screenshot(msg: Message, bot: Bot):
+    u = msg.from_user
+    if u is None or u.is_bot:
+        return
+    await register(u)
+    file_uid = msg.photo[-1].file_unique_id if msg.photo else msg.document.file_unique_id
+    try:
+        count = await db.rpc("ad_register", {"p_staff": u.id, "p_day": now().date().isoformat(),
+                                             "p_chat": msg.chat.id, "p_msg": msg.message_id, "p_file": file_uid})
+    except DBError as e:
+        return logger.error("Screenshot hisoblanmadi (%s): %s", u.id, e)
+    if count == -2:          # boshqa bot allaqachon hisobladi
+        return
+    if count == -1:
+        with contextlib.suppress(Exception):
+            await msg.reply("⚠️ <b>Bu rasmni bugun allaqachon yuborgansiz!</b>\nYangi reklama screenshotini yuboring.")
+        return
+    rows = await db.select("staff", select="birthday", id=f"eq.{u.id}")
+    goal = target(rows[0]) if rows else DAILY_TARGET
+    text = f"{'📸' if count == 1 else '✅' if count >= goal else '🔥'} <b>{html.escape(u.full_name)}</b>\n" \
+           f"{bar(count, goal)} <b>{count}/{goal}</b>"
+    if goal == BIRTHDAY_TARGET:
+        text += "\n🎂 <i>Tug'ilgan kuningiz muborak! Bugungi reja — 3 ta.</i>"
+    if count == goal:
+        text += f"\n✅ <b>Kunlik reja bajarildi.</b>\n🤖 <i>{random.choice(DONE_MSGS)}</i>"
+    elif count > goal:
+        text += f"\n🏆 <b>{count}-screenshot — rejadan oshib ketdingiz.</b>\n🤖 <i>{random.choice(OVER_MSGS)}</i>"
+    else:
+        text += f"\n⏳ Yana <b>{goal - count} ta</b> kerak.\n🤖 <i>{random.choice(LOW_MSGS)}</i>\n📌 {CHANNEL_LINK}"
+    if old := _last_reply.pop(u.id, None):
+        with contextlib.suppress(Exception):
+            await bot.delete_message(msg.chat.id, old)
+    with contextlib.suppress(Exception):
+        _last_reply[u.id] = (await msg.reply(text, disable_web_page_preview=True)).message_id
+
+
+@router.message(F.func(in_group), F.func(lambda m: not (m.text or "").startswith("/")))
+async def on_group_message(msg: Message):
+    """Guruhga yozgan har kim xodimlar ro'yxatiga tushadi (buyruqlar chetlab o'tiladi)."""
+    await register(msg.from_user)
+
+
+# ── Statistika ────────────────────────────────────────────────────────────
+async def totals(d_from: date, d_to: date) -> list[dict]:
+    """Faol xodimlar va ularning [d_from, d_to] dagi jami screenshotlari, kamayish tartibida."""
+    rows = await db.rpc("ad_totals", {"p_from": d_from.isoformat(), "p_to": d_to.isoformat()}) or []
+    by_id = {r["staff_id"]: int(r["total"]) for r in rows}
+    out = [{"id": s["id"], "name": name_of(s), "total": by_id.get(s["id"], 0), "s": s} for s in await active_staff()]
+    return sorted(out, key=lambda x: -x["total"])
+
+
+async def today_rows() -> list[dict]:
+    today = now().date()
+    return [{**r, "count": r["total"], "goal": target(r["s"])} for r in await totals(today, today)]
+
+
+def stat_text(stats: list[dict], label: str, d_from: date, d_to: date) -> str:
+    if not stats:
+        return f"📊 <b>{label} statistika</b>\n\nMa'lumot yo'q."
+    days = (d_to - d_from).days + 1
+    ideal = days * DAILY_TARGET
+    total = sum(u["total"] for u in stats)
+    pct = int(total / (ideal * len(stats)) * 100) if ideal else 0
+    lines = [f"📊 <b>{label} statistika</b>", f"📅 {d_from:%d.%m.%Y} — {d_to:%d.%m.%Y}",
+             f"👥 {len(stats)} xodim | 📸 Jami: {total} ta", f"{bar(pct, 100)} {pct}%", "➖" * 10]
+    medals = ["🥇", "🥈", "🥉"]
+    for i, u in enumerate(stats):
+        p = int(u["total"] / ideal * 100) if ideal else 0
+        lines.append(f"\n{medals[i] if i < 3 else f'{i + 1}.'} {mention(u['id'], u['name'])}\n"
+                     f"   {bar(u['total'], ideal)} <b>{u['total']}/{ideal}</b> ({p}%)")
+    return "\n".join(lines)
+
+
+PERIODS = {"stat_daily": (0, "Kunlik"), "stat_weekly": (6, "Haftalik"), "stat_monthly": (29, "Oylik")}
+STAT_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [Btn(text="📅 Kunlik", callback_data="stat_daily"), Btn(text="📆 Haftalik", callback_data="stat_weekly"),
+     Btn(text="🗓 Oylik", callback_data="stat_monthly")],
+    [Btn(text="🏆 Reyting", callback_data="stat_rating"), Btn(text="❌ Yopish", callback_data="stat_close")]])
+
+
+async def period_text(key: str) -> str:
+    back, label = PERIODS[key]
+    d_to = now().date()
+    d_from = d_to - timedelta(days=back)
+    return stat_text(await totals(d_from, d_to), label, d_from, d_to)
+
+
+async def rating_text(d_from: date, d_to: date, title: str = "🏆 <b>REYTING</b>") -> str:
+    stats = await totals(d_from, d_to)
+    if not stats:
+        return f"{title}\n\nMa'lumot yo'q."
+    ideal = ((d_to - d_from).days + 1) * DAILY_TARGET
+    medals = ["🥇", "🥈", "🥉"]
+    lines = [title, f"📅 {d_from:%d.%m.%Y} — {d_to:%d.%m.%Y}",
+             f"👥 {len(stats)} xodim | 📸 Jami: {sum(u['total'] for u in stats)} ta", "➖" * 10, "\n<b>🌟 TOP-3:</b>"]
+    for i, u in enumerate(stats):
+        p = int(u["total"] / ideal * 100) if ideal else 0
+        head = f"{medals[i]} {'⭐' * (3 - i)}" if i < 3 else f"{i + 1}."
+        if i == 3:
+            lines.append("➖" * 10)
+        lines.append(f"\n{head} {mention(u['id'], u['name'])}\n   {bar(u['total'], ideal)} <b>{u['total']}/{ideal}</b> ({p}%)")
+    return "\n".join(lines)
+
+
+@router.message(Command("reklama_stat"), IsAdmin())
+async def cmd_stat(msg: Message):
+    await msg.answer("📊 <b>Reklama statistikasi</b>\n\nQaysi davr?", reply_markup=STAT_KB)
+    with contextlib.suppress(Exception):
+        await msg.delete()
+
+
+@router.callback_query(F.data.in_(set(PERIODS) | {"stat_rating", "stat_close"}), IsAdmin())
+async def cb_stat(call: CallbackQuery):
+    if call.data == "stat_close":
+        with contextlib.suppress(Exception):
+            await call.message.delete()
+        return
+    await call.answer("⏳ Hisoblanmoqda...")
+    try:
+        d_to = now().date()
+        text = (await rating_text(d_to - timedelta(days=29), d_to) if call.data == "stat_rating"
+                else await period_text(call.data))
+        await call.message.edit_text(text[:4000], reply_markup=STAT_KB)
+    except Exception as e:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            await call.message.edit_text(f"❌ Xato: {e}", reply_markup=STAT_KB)
+
+
+def row_line(r: dict) -> str:
+    cake = " 🎂" if r["goal"] == BIRTHDAY_TARGET else ""
+    return f"{mention(r['id'], r['name'])}{cake}\n   {bar(r['count'], r['goal'])} {r['count']}/{r['goal']}"
+
+
+def debt_note(r: dict) -> str:
+    return f"yana {r['goal'] - r['count']} ta ⚠️" if r["count"] else "hali boshlamadi 🚫"
+
+
+# ── Nazorat xabarlari (scheduler va qo'lda) ───────────────────────────────
+async def check_screenshots(bot: Bot) -> None:
+    if not settings.group_id:
+        return
+    rows = await today_rows()
+    if not rows:
+        with contextlib.suppress(Exception):
+            await bot.send_message(settings.admin_id, "⚠️ Xodimlar ro'yxati bo'sh. Guruhda /start_register yuboring.")
+        return
+    done = [r for r in rows if r["count"] >= r["goal"]]
+    debt = [r for r in rows if r["count"] < r["goal"]]
+    pct = int(len(done) / len(rows) * 100)
+    lines = [f"📊 <b>NAZORAT — {now():%H:%M}</b>", f"📅 {now():%d.%m.%Y}\n", f"{bar(pct, 100)} <b>{pct}%</b>",
+             f"👥 Jami: {len(rows)}  ✅ {len(done)}  ❌ {len(debt)}"]
+    if done:
+        lines.append("\n✅ <b>Bajardilar:</b>")
+        lines += [f"{mention(r['id'], r['name'])}{' 🎂' if r['goal'] == BIRTHDAY_TARGET else ''}\n"
+                  f"   {bar(r['count'], r['goal'])} <b>{r['count']}/{r['goal']}</b>" for r in done]
+    if debt:
+        lines.append("\n❌ <b>Bajarmadi:</b>")
+        lines += [f"{i}. {row_line(r)} — {debt_note(r)}" for i, r in enumerate(debt, 1)]
+        lines += ["\n" + "➖" * 10, "❗ <b>Reklama tarqatib screenshot yuborsin!</b>", f"📌 {CHANNEL_LINK}"]
+    with contextlib.suppress(TelegramForbiddenError):
+        await send_long(bot, settings.group_id, "\n".join(lines))
+    with contextlib.suppress(Exception):
+        await bot.send_message(settings.admin_id, f"📊 <b>{now():%H:%M}</b>\n{bar(pct, 100)} {pct}%\n"
+                                                  f"✅ {len(done)}  ❌ {len(debt)} / {len(rows)}")
+
+
+async def check_midday(bot: Bot) -> None:
+    if not settings.group_id:
+        return
+    debt = [r for r in await today_rows() if r["count"] < r["goal"]]
+    if not debt:
+        return
+    lines = ["⏰ <b>12:00 — Tushlik nazorati</b>", f"📅 {now():%d.%m.%Y}\n",
+             f"❌ Hali rejani bajarmaganlar: <b>{len(debt)}</b> ta\n"]
+    lines += [f"{i}. {row_line(r)}" + ("" if r["count"] else " — hali boshlamadi") for i, r in enumerate(debt, 1)]
+    lines += ["\n" + "➖" * 10, "⚡ <b>Kunning yarmi o'tdi!</b>", f"📌 {CHANNEL_LINK}"]
+    with contextlib.suppress(TelegramForbiddenError):
+        await send_long(bot, settings.group_id, "\n".join(lines))
+
+
+async def birthday_greetings(bot: Bot) -> None:
+    if not settings.group_id:
+        return
+    today = now().date()
+    for s in await active_staff():
+        if not is_birthday(s, today):
+            continue
+        age = today.year - int(s["birthday"][:4]) if int(s["birthday"][:4]) > 1900 else None
+        with contextlib.suppress(Exception):
+            await bot.send_message(settings.group_id,
+                                   f"🎂 <b>TUG'ILGAN KUN MUBORAK!</b>\n\n🎉 {mention(s['id'], name_of(s))}"
+                                   f"{f' — <b>{age}</b> yosh!' if age else '!'}\n\nJamoamiz nomidan sizni chin qalbdan "
+                                   "tabriklaymiz! Sog'lik, baxt va katta yutuqlar tilaymiz. 🌟\n\n"
+                                   f"{'➖' * 10}\n📸 Bugungi reja: <b>{BIRTHDAY_TARGET} ta</b> screenshot")
+        await asyncio.sleep(0.5)
+
+
+async def daily_stats(bot: Bot) -> None:
+    with contextlib.suppress(TelegramForbiddenError):
+        await send_long(bot, settings.group_id, await period_text("stat_daily"))
+
+
+async def weekly_stats(bot: Bot) -> None:
+    with contextlib.suppress(TelegramForbiddenError):
+        await send_long(bot, settings.group_id, await period_text("stat_weekly"))
+
+
+async def monthly_rating(bot: Bot) -> None:
+    """Oyning 1-sanasida — O'TGAN kalendar oy bo'yicha tantanali reyting."""
+    today = now().date()
+    if today.day != 1:
+        return
+    d_to = today - timedelta(days=1)
+    text = await rating_text(d_to.replace(day=1), d_to, "🎉 <b>OY REYTINGI E'LON QILINMOQDA!</b>")
+    text += f"\n\n👏 <b>Barcha ishtirokchilarga rahmat!</b>\nKeyingi oy ham davom eting! 💪\n📌 {CHANNEL_LINK}"
+    with contextlib.suppress(TelegramForbiddenError):
+        await send_long(bot, settings.group_id, text)
+
+
+# main.py shu ro'yxatni SHARED_JOBS qulfi bilan rejalashtiradi (faqat bitta bot bajaradi)
+JOBS = [
+    (birthday_greetings, {"hour": 9, "minute": 0}),
+    (monthly_rating, {"hour": 9, "minute": 5}),
+    (weekly_stats, {"day_of_week": "mon", "hour": 9, "minute": 10}),
+    (check_screenshots, {"hour": 9, "minute": 30}),
+    (check_midday, {"hour": 12, "minute": 0}),
+    (check_screenshots, {"hour": 15, "minute": 0}),
+    (daily_stats, {"hour": 18, "minute": 0}),
+]
+
+
+# ── Admin buyruqlari ──────────────────────────────────────────────────────
+@router.message(Command("start_register"), F.func(in_group), IsHeadAdmin())
+async def cmd_start_register(msg: Message):
+    await msg.answer("📢 <b>DIQQAT!</b>\n\nBarcha xodimlar quyidagi tugmani bossin.\n\n👇 <b>Bosing:</b>",
+                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[Btn(text="✅ RO'YXATDAN O'TISH",
+                                                                             callback_data="ad_reg")]]))
+    with contextlib.suppress(Exception):
+        await msg.delete()
+
+
+@router.callback_query(F.data == "ad_reg")
+async def cb_register(call: CallbackQuery):
+    new = await register(call.from_user, revive=True)
+    await call.answer("✅ Ro'yxatga olindingiz!" if new else "✅ Allaqachon bazadasiz.", show_alert=True)
+
+
+@router.message(Command("reklama_tekshir"), IsHeadAdmin())
+async def cmd_check(msg: Message, bot: Bot):
+    await check_screenshots(bot)
+    with contextlib.suppress(Exception):
+        await msg.delete()
+
+
+@router.message(Command("reklama_reyting"), IsHeadAdmin())
+async def cmd_rating(msg: Message, bot: Bot):
+    d_to = now().date()
+    text = await rating_text(d_to - timedelta(days=29), d_to, "🏆 <b>OYLIK REYTING</b>")
+    await send_long(bot, settings.group_id or msg.chat.id, text)
+    with contextlib.suppress(Exception):
+        await msg.delete()
+
+
+@router.message(Command("reklama_users"), IsAdmin())
+async def cmd_users(msg: Message):
+    rows = await today_rows()
+    if not rows:
+        return await msg.answer("❌ Faol xodimlar yo'q")
+    lines = ["👥 <b>Faol xodimlar bugun:</b>\n"] + [
+        f"{'✅' if r['count'] >= r['goal'] else '⚠️' if r['count'] else '❌'} <b>{html.escape(r['name'])}</b>"
+        f"{' 🎂' if r['goal'] == BIRTHDAY_TARGET else ''}\n   {bar(r['count'], r['goal'])} {r['count']}/{r['goal']}"
+        for r in rows[:40]]
+    sent = await msg.answer("\n".join(lines))
+    if in_group(msg):
+        with contextlib.suppress(Exception):
+            await msg.delete()
+        await asyncio.sleep(60)
+        with contextlib.suppress(Exception):
+            await sent.delete()
+
+
+@router.message(Command("sync_subadmin"), IsHeadAdmin())
+async def cmd_sync(msg: Message):
+    """Xodimning bo'sh maydonlarini (telefon, username, ism) bot foydalanuvchilari jadvalidan to'ldiradi."""
+    staff = await db.select_all("staff")
+    ids = ",".join(str(s["id"]) for s in staff)
+    users = {u["id"]: u for u in (await db.select_all("bot_users", id=f"in.({ids})") if ids else [])}
+    updated = 0
+    for s in staff:
+        u = users.get(s["id"])
+        patch = {k: u[k] for k in ("username", "first_name", "last_name", "phone") if u and u.get(k) and not s.get(k)}
+        if patch:
+            await db.update("staff", patch, id=f"eq.{s['id']}")
+            updated += 1
+    await msg.answer(f"✅ Sinxronlash yakunlandi: {updated} ta xodim yangilandi.")
+
+
+@router.message(Command("reklama_help"), IsAdmin())
+async def cmd_help(msg: Message):
+    sent = await msg.answer(
+        "📋 <b>Reklama nazorati — yordam</b>\n\n<b>Xodimlar:</b>\n• Guruhga reklama screenshotini yuboring — bot hisoblaydi\n"
+        f"• Har kuni kamida {DAILY_TARGET} ta, 🎂 tug'ilgan kunda {BIRTHDAY_TARGET} ta\n\n<b>Admin:</b>\n"
+        "/start_register — ro'yxatdan o'tish tugmasi (guruhda)\n/reklama_tekshir — hozirgi holat\n"
+        "/reklama_stat — statistika\n/reklama_reyting — oylik reyting\n/reklama_users — bugungi holat\n"
+        "/sync_subadmin — xodim ma'lumotlarini to'ldirish\n\n<b>Avtomatik:</b>\n🎂 09:00 tabrik · ⏰ 09:30, 15:00 nazorat\n"
+        "🕛 12:00 tushlik nazorati · 📊 18:00 kunlik statistika\n📆 Dushanba — haftalik · 🗓 Oyning 1-si — oylik reyting")
+    if in_group(msg):
+        with contextlib.suppress(Exception):
+            await msg.delete()
+        await asyncio.sleep(40)
+        with contextlib.suppress(Exception):
+            await sent.delete()

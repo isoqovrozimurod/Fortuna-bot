@@ -425,7 +425,7 @@ async def cb_edit(call: CallbackQuery, state: FSMContext):
 async def cb_send(call: CallbackQuery, state: FSMContext):
     boss = boss_id()
     if not boss:
-        await call.answer("Boshliq ID sozlanmagan (KASSA_BOSS_ID).", show_alert=True)
+        await call.answer("Boshliq ID sozlanmagan (BOSS_ID).", show_alert=True)
         return
     try:
         sana = date.fromisoformat(call.data.split(":", 2)[2])

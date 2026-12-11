@@ -1,0 +1,133 @@
+"""/start, bosh menyu, bog'lanish va telefon raqamni tasdiqlash.
+
+Matnlar (manzil, telefonlar, ish vaqti) bazadan olinadi — /tahrir ->
+"Matn va kontaktlar" orqali o'zgartiriladi.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+
+from aiogram import BaseMiddleware, Bot, F, Router
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.types import (CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup,
+                           KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove)
+
+from core import content, media, referral, users
+from core.auth import is_admin
+
+logger = logging.getLogger(__name__)
+router = Router()
+
+MAIN_KB = InlineKeyboardMarkup(inline_keyboard=[
+    [Btn(text="📊 Kredit turlari", callback_data="credit_types"),
+     Btn(text="📞 Bog'lanish", callback_data="contact")],
+    [Btn(text="🧮 Kredit kalkulyatori", callback_data="free_calc"),
+     Btn(text="📍 Filiallar", callback_data="branches")],
+])
+BACK_KB = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="⬅️ Ortga", callback_data="back_to_menu")]])
+
+
+async def send_promo(bot: Bot, chat_id: int) -> None:
+    text = await content.promo_text()
+    if len(text) <= 1024 and await media.send(bot, chat_id, "promo", caption=text,
+                                              reply_markup=MAIN_KB, fallback="fortuna.jpg"):
+        return
+    with contextlib.suppress(Exception):
+        await bot.send_message(chat_id, text, reply_markup=MAIN_KB)
+
+
+@router.message(Command("start"))
+async def cmd_start(msg: Message, bot: Bot, state: FSMContext):
+    await state.clear()
+    await send_promo(bot, msg.chat.id)
+
+
+@router.callback_query(F.data == "back_to_menu")
+async def cb_back(call: CallbackQuery, bot: Bot, state: FSMContext):
+    await state.clear()
+    await call.answer()
+    with contextlib.suppress(Exception):
+        await call.message.delete()
+    await send_promo(bot, call.from_user.id)
+
+
+async def send_contact(bot: Bot, chat_id: int) -> None:
+    loc = await content.office_location()
+    if loc:
+        with contextlib.suppress(Exception):
+            await bot.send_location(chat_id, latitude=loc[0], longitude=loc[1])
+    await bot.send_message(chat_id, await content.contact_text(), reply_markup=BACK_KB)
+
+
+@router.callback_query(F.data == "contact")
+async def cb_contact(call: CallbackQuery, bot: Bot):
+    await call.answer()
+    await send_contact(bot, call.from_user.id)
+
+
+@router.message(Command("manzil"))
+async def cmd_contact(msg: Message, bot: Bot):
+    await send_contact(bot, msg.chat.id)
+
+
+# ── Telefon raqamni tasdiqlash ────────────────────────────────────────────
+PHONE_KB = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="📱 Raqamni ulashish", request_contact=True)]],
+                               resize_keyboard=True, one_time_keyboard=True)
+PROMPT = ("📱 <b>Botdan foydalanish uchun telefon raqamingizni tasdiqlang.</b>\n\n"
+          "Quyidagi tugmani bosib, raqamingizni ulashing:")
+PROMPT_COOLDOWN = 10
+_last_prompt: dict[int, float] = {}
+_locks: dict[int, asyncio.Lock] = {}
+
+
+class PhoneGateMiddleware(BaseMiddleware):
+    """Shaxsiy chatda telefon tasdiqlanmaguncha handlerlarga o'tkazmaydi.
+    Guruhlar, adminlar va kontakt xabarining o'zi tekshirilmaydi.
+    Baza ishlamasa — bloklamaydi (users.has_phone True qaytaradi)."""
+
+    async def __call__(self, handler, event, data):
+        user = getattr(event, "from_user", None)
+        msg = event if isinstance(event, Message) else getattr(event, "message", None)
+        if (user is None or user.is_bot or msg is None or msg.chat.type != "private"
+                or is_admin(user.id) or (isinstance(event, Message) and event.contact)):
+            return await handler(event, data)
+        try:
+            lock = _locks.setdefault(user.id, asyncio.Lock())
+            async with lock:
+                if await users.has_phone(user.id):
+                    return await handler(event, data)
+                await users.touch(user)
+                if isinstance(event, Message) and (event.text or "").startswith("/start "):
+                    await referral.capture(user, event.text)     # yangi odam taklif havolasi bilan keldi
+                now = time.monotonic()
+                if now - _last_prompt.get(user.id, 0.0) >= PROMPT_COOLDOWN:
+                    _last_prompt[user.id] = now
+                    with contextlib.suppress(Exception):
+                        await data["bot"].send_message(user.id, PROMPT, reply_markup=PHONE_KB)
+            if isinstance(event, CallbackQuery):
+                with contextlib.suppress(Exception):
+                    await event.answer()
+            return None
+        except Exception as e:  # noqa: BLE001 — middleware botni to'xtatmasin
+            logger.error("phone_gate xato — o'tkazib yuborildi: %s", e)
+            return await handler(event, data)
+
+
+# Adminning kontaktlari bu yerda ushlanmaydi (/xabar ichida kontakt tanlash uchun)
+@router.message(F.chat.type == "private", F.contact, F.from_user.func(lambda u: not is_admin(u.id)))
+async def on_contact(msg: Message, bot: Bot):
+    contact, user = msg.contact, msg.from_user
+    if contact.user_id and contact.user_id != user.id:
+        return await msg.answer("⚠️ Bu boshqa odamning kontakti. Iltimos, <b>faqat o'zingizning</b> "
+                                "raqamingizni yuboring.", reply_markup=PHONE_KB)
+    async with _locks.setdefault(user.id, asyncio.Lock()):
+        await users.touch(user, phone=contact.phone_number or "")
+        users.mark_phone(user.id)
+        _last_prompt.pop(user.id, None)
+    await msg.answer("✅ <b>Raqamingiz tasdiqlandi!</b>", reply_markup=ReplyKeyboardRemove())
+    await referral.confirm(bot, user)
+    await send_promo(bot, user.id)

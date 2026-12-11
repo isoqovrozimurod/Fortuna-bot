@@ -2,32 +2,20 @@
 aiogram==3.17.0
 python-dotenv==1.0.1
 
-# HTTP health server
+# HTTP: health-check + bosh admin web paneli; Supabase REST
 aiohttp==3.9.5
 
-# Scheduler
+# Rejalashtirilgan ishlar
 apscheduler>=3.10
 
-# Upstash Redis (distributed lock + reklama nazorati uchun)
+# Upstash Redis (polling va umumiy ishlar qulfi)
 upstash-redis==1.0.0
 
-# Google Sheets
+# Google Sheets — faqat kassa sinxroni va bir martalik ko'chirish skripti uchun
 gspread==6.1.2
 google-auth==2.35.0
-google-auth-oauthlib==1.2.1
-google-auth-httplib2==0.2.0
 
-# Supabase
-supabase==2.4.0
-
-# Geo
-geopy==2.4.1
-
-
+# Kassa: rasm, PDF, Excel
 Pillow
 pypdf>=4.0
-
 openpyxl
-
-feedparser==6.0.11
-beautifulsoup4==4.12.3

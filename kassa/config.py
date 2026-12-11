@@ -2,7 +2,7 @@
 
 Muhit o'zgaruvchilari:
   ADMIN_ID, MY_ID          - kassir/admin (mavjud)
-  KASSA_BOSS_ID            - boshliqning Telegram ID'si
+  BOSS_ID                  - boshliqning Telegram ID'si (eski nomi KASSA_BOSS_ID ham ishlaydi)
   SUPABASE_URL             - https://xxxx.supabase.co  (yoki VITE_SUPABASE_URL)
   SUPABASE_SERVICE_KEY     - service_role kaliti (ANON kalit EMAS!)
   KASSA_SHEET_ID           - (ixtiyoriy) yangi Google Sheets fayl ID'si
@@ -58,11 +58,11 @@ def allowed_ids() -> set[int]:
 
 
 def boss_id() -> int:
-    return _int_env("KASSA_BOSS_ID")
+    return _int_env("BOSS_ID") or _int_env("KASSA_BOSS_ID")
 
 
 def is_boss_view(user_id: int) -> bool:
-    """Boshliq (faqat o'qish): KASSA_BOSS_ID, lekin kassir/admin emas."""
+    """Boshliq (faqat o'qish): BOSS_ID, lekin kassir/admin emas."""
     b = boss_id()
     return bool(b) and user_id == b and user_id not in allowed_ids()
 

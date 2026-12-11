@@ -1,0 +1,443 @@
+-- ═══════════════════════════════════════════════════════════════════════════
+--  Fortuna bot — asosiy baza (Google Sheets o'rniga)
+--  Supabase -> SQL Editor'da BIR MARTA ishga tushiring. Qayta ishga tushirish
+--  xavfsiz (if not exists / create or replace).
+--  Ikkala bot (@gallaorol_fbbot, @fortunakredit_bot) bitta bazadan foydalanadi.
+-- ═══════════════════════════════════════════════════════════════════════════
+
+-- ── Bot foydalanuvchilari (eski "user" varag'i) ────────────────────────────
+create table if not exists public.bot_users (
+  id          bigint primary key,                 -- Telegram ID
+  username    text,
+  first_name  text,
+  last_name   text,
+  phone       text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+-- Foydalanuvchi qaysi botdan foydalanadi va shu botni bloklaganmi.
+-- (Bir odam ikkala botda bo'lishi mumkin — holati har bot uchun alohida.)
+create table if not exists public.bot_user_bots (
+  user_id     bigint not null references public.bot_users(id) on delete cascade,
+  bot         text   not null,                    -- bot username, masalan gallaorol_fbbot
+  status      text   not null default 'Faol' check (status in ('Faol', 'Bloklagan')),
+  first_seen  timestamptz not null default now(),
+  last_seen   timestamptz not null default now(),
+  primary key (user_id, bot)
+);
+create index if not exists bot_user_bots_bot_idx on public.bot_user_bots (bot, status);
+
+-- ── Xodimlar / sub-adminlar (eski "sub_adminlar" varag'i) ──────────────────
+create table if not exists public.staff (
+  id          bigint primary key,                 -- Telegram ID
+  username    text,
+  first_name  text,
+  last_name   text,
+  phone       text,
+  birthday    date,
+  status      text not null default 'Faol',       -- Faol | Chiqib ketdi
+  joined_at   timestamptz not null default now()
+);
+
+-- Kunlik reklama screenshot soni (eski sana ustunlari)
+create table if not exists public.ad_counts (
+  staff_id    bigint not null references public.staff(id) on delete cascade,
+  day         date   not null,
+  count       integer not null default 0,
+  primary key (staff_id, day)
+);
+create index if not exists ad_counts_day_idx on public.ad_counts (day);
+
+-- Har bir hisoblangan rasm: ikkala bot bir xabarni ikki marta sanamasligi
+-- va bir rasm bir kunda qayta yuborilsa aniqlanishi uchun.
+create table if not exists public.ad_events (
+  chat_id     bigint not null,
+  message_id  bigint not null,
+  staff_id    bigint not null,
+  day         date   not null,
+  file_uid    text   not null,
+  duplicate   boolean not null default false,
+  created_at  timestamptz not null default now(),
+  primary key (chat_id, message_id)
+);
+create index if not exists ad_events_file_idx on public.ad_events (staff_id, day, file_uid);
+
+-- Sheets'dagi "Mart 2026" kabi oylik jamlangan ustunlar (tarix uchun)
+create table if not exists public.ad_monthly_archive (
+  staff_id    bigint not null references public.staff(id) on delete cascade,
+  month       date   not null,                    -- oyning 1-sanasi
+  total       integer not null default 0,
+  primary key (staff_id, month)
+);
+
+-- Rasmni hisoblash: atomik. Natija:
+--   -2 — bu xabar allaqachon hisoblangan (masalan, ikkinchi bot) -> jim
+--   -1 — shu rasm bugun allaqachon yuborilgan (dublikat)
+--   n  — bugungi yangi son
+create or replace function public.ad_register(
+  p_staff bigint, p_day date, p_chat bigint, p_msg bigint, p_file text
+) returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  c integer;
+begin
+  insert into ad_events (chat_id, message_id, staff_id, day, file_uid)
+  values (p_chat, p_msg, p_staff, p_day, p_file)
+  on conflict (chat_id, message_id) do nothing;
+  if not found then
+    return -2;
+  end if;
+
+  if exists (select 1 from ad_events
+             where staff_id = p_staff and day = p_day and file_uid = p_file
+               and not (chat_id = p_chat and message_id = p_msg)) then
+    update ad_events set duplicate = true where chat_id = p_chat and message_id = p_msg;
+    return -1;
+  end if;
+
+  insert into ad_counts (staff_id, day, count) values (p_staff, p_day, 1)
+  on conflict (staff_id, day) do update set count = ad_counts.count + 1
+  returning count into c;
+  return c;
+end;
+$$;
+
+-- So'nggi N kun bo'yicha jami (statistika va reyting)
+create or replace function public.ad_totals(p_from date, p_to date)
+returns table (staff_id bigint, total bigint)
+language sql stable
+set search_path = public
+as $$
+  select staff_id, sum(count)::bigint
+  from ad_counts
+  where day between p_from and p_to
+  group by staff_id;
+$$;
+
+-- ── Guruhlar (eski "guruhlar" varag'i) — har bot uchun alohida qator ──────
+create table if not exists public.tg_groups (
+  chat_id         bigint not null,
+  bot             text   not null,
+  title           text,
+  chat_type       text,
+  status          text   not null default 'Faol', -- Faol | Faol emas
+  first_admin_at  timestamptz,
+  checked_at      timestamptz not null default now(),
+  link_mode       text   not null default 'jim_ochirish'
+                  check (link_mode in ('ogohlantirib_ochirish', 'jim_ochirish', 'ruxsat')),
+  note            text,
+  primary key (chat_id, bot)
+);
+
+-- ── Filiallar (eski "malumotlar" varag'i) ─────────────────────────────────
+-- Supabase -> Table Editor orqali Excel kabi tahrirlash mumkin.
+create table if not exists public.branches (
+  id               bigint generated by default as identity primary key,
+  sort             integer not null default 0,
+  region           text,          -- Viloyat
+  district         text,          -- Tuman yoki shahar
+  address          text,          -- Manzil
+  name             text not null, -- Filial
+  manager          text,          -- Filial boshqaruvchisi
+  manager_phone    text,          -- Boshqaruvchi (shaxsiy) raqami
+  office_phone     text,          -- Boshqaruvchi (filial) raqami
+  reception        text,          -- Qabulxona
+  credit_dept      text,          -- Kredit bo'limi
+  collection_dept  text,          -- Unduruv bo'limi
+  accounting       text,          -- Buxgalteriya
+  map_url          text,          -- Lokatsiya (qisqa havola)
+  map_url_full     text,          -- Location (to'liq havola)
+  internal_number  text,          -- Ichki nomer
+  responsible      text,          -- Biriktirilgan mas'ul xodim
+  lat              double precision,
+  lng              double precision,
+  active           boolean not null default true
+);
+
+-- ── Majburiy obuna kanallari (eski channels.json) ─────────────────────────
+create table if not exists public.sub_channels (
+  channel     text primary key,   -- @kanal yoki -100...
+  added_at    timestamptz not null default now()
+);
+
+-- ── Media ombori: rasm/videolar yopiq Telegram kanalda saqlanadi ──────────
+-- Fayl Telegram serverida turadi; bazada faqat uning manzili (kanal + xabar).
+-- file_id har bot uchun boshqacha, shuning uchun media_file_ids da keshlanadi.
+create table if not exists public.media (
+  id          bigint generated by default as identity primary key,
+  key         text   not null,    -- guruh nomi: pensiya, ish_haqi, fortuna, vacancy ...
+  kind        text   not null,    -- photo | video | animation | document
+  chat_id     bigint not null,    -- ombor kanal ID si
+  message_id  bigint not null,
+  caption     text,
+  active      boolean not null default true,
+  created_at  timestamptz not null default now(),
+  unique (chat_id, message_id)
+);
+create index if not exists media_key_idx on public.media (key) where active;
+
+create table if not exists public.media_file_ids (
+  media_id    bigint not null references public.media(id) on delete cascade,
+  bot         text   not null,
+  file_id     text   not null,
+  primary key (media_id, bot)
+);
+
+-- ── Vakansiyalar (eski vakansiyalar.json) ─────────────────────────────────
+create table if not exists public.vacancies (
+  id          bigint generated by default as identity primary key,
+  text        text   not null,
+  media_id    bigint references public.media(id) on delete set null,
+  created_at  timestamptz not null default now()
+);
+
+-- ── Turli kichik sozlamalar ───────────────────────────────────────────────
+create table if not exists public.bot_kv (
+  key         text primary key,
+  value       jsonb,
+  updated_at  timestamptz not null default now()
+);
+
+-- ── Kredit turlari (avval 9 ta alohida .py fayl edi) ──────────────────────
+-- Bot ichida /admin -> "Kredit turlari" orqali tahrirlanadi, yangisi qo'shiladi.
+-- "Kredit muddati/summasi" qatorlari raqamlardan avtomatik yasaladi.
+create table if not exists public.products (
+  key           text primary key,                 -- callback kaliti: pensiya
+  sort          int not null default 100,
+  emoji         text not null default '💳',
+  title         text not null,                    -- tugmadagi nom
+  heading       text,                             -- karta sarlavhasi
+  audience      text,                             -- "Kredit turlari" ro'yxatidagi qator
+  conditions    text,                             -- har qatorda bitta shart
+  documents     text,                             -- har qatorda bitta hujjat
+  rate          numeric(6,2),                     -- yillik %, bo'sh bo'lsa kalkulyator yo'q
+  min_amount    bigint,
+  max_amount    bigint,
+  min_months    int,
+  max_months    int,
+  grace_days    int not null default 0,           -- 30 -> birinchi oy foizsiz
+  car_year      boolean not null default false,   -- avto yilini so'rash
+  new_car_rate  numeric(6,2),                     -- so'nggi 5 yillik avto uchun %
+  media_key     text,                             -- media ombori kaliti (#pensiya)
+  active        boolean not null default true,
+  updated_at    timestamptz not null default now()
+);
+
+insert into public.products (key, sort, emoji, title, heading, audience, conditions, documents,
+                             rate, min_amount, max_amount, min_months, max_months,
+                             grace_days, car_year, new_car_rate, media_key) values
+('pensiya', 10, '✅', 'Pensiya', 'Pensiya asosida kredit', 'Pensionerlar',
+ E'Faqatgina qarilik pensiya olish huquqiga ega shaxslarga\nPensiya miqdori 750 000 soʻmdan kam boʻlmasligi kerak',
+ E'Pasport\nPensiya plastik kartasi', 49, 3000000, 30000000, 12, 24, 0, false, null, 'pensiya'),
+('ish_haqi', 20, '💼', 'Ish haqi', 'Ish haqi asosida kredit', 'Rasmiy daromadga ega shaxslar',
+ E'Rasmiy daromadga ega shaxslarga\nKafil asosida: 20 – 40 mln so''mgacha',
+ E'Pasport\nIsh haqi plastik kartasi\n<i>(Harbiylar uchun ish joyidan ish haqi ma''lumotnomasi)</i>',
+ 49, 3000000, 40000000, 12, 36, 0, false, null, 'ish_haqi'),
+('garov', 30, '🚗', 'Avtomashina garov', 'Avtomashina garov asosida kredit', 'Avtomashina egalari',
+ E'2000-yildan yuqori mashinalar garovga olinadi\nSo''nggi 5 yilda ishlab chiqarilgan avtomashinalar uchun foiz stavkasidan 6% chegirma mavjud\nGarov mashina egasining nomida bo''lishi shart (yoki ishonchnomada sotish va garovga qo''yish huquqi bo''lishi kerak)',
+ E'Pasport (turmush o''rtog''ining garovga qo''yishga roziligi haqida ariza)\nTexpasport\nAvtomobil',
+ 54, 3000000, 300000000, 12, 36, 0, true, 48, 'avto_garov'),
+('biznes', 40, '🏢', 'Biznes uchun', 'Biznes uchun mikroqarz', 'Biznes egalari',
+ E'Tadbirkorlik faoliyati bilan shug''ullanuvchilar uchun',
+ E'Pasport\nPlastik karta yoki bank hisobraqami aylanmasidan ko''chirma\nSTIR (INN)\nIjara shartnomasi\nBiznes faoliyatini tasdiqlovchi hujjatlar\nKafil talab qilinadi',
+ 54, 10000000, 20000000, 12, 24, 0, false, null, 'biznes_uchun'),
+('hamkor', 50, '🤝', 'Hamkor', 'Hamkor krediti', 'Budjet tashkiloti xodimlari (Hamkor)',
+ E'Tashkilotimizdan birinchi marta kredit olayotgan budjet tashkilotlari xodimlari uchun',
+ E'Pasport\nIsh haqi plastik kartasi', 56, 3000000, 20000000, 12, 12, 30, false, null, 'hamkor'),
+('avto_drive', 60, '🚘', 'Avto-Drive', 'Avto-Drive mikroqarzi', 'Avto-Drive (avtomobil egalariga)',
+ E'Shaxsiy avtomobilga ega jismoniy shaxslarga',
+ E'Shaxsni tasdiqlovchi hujjat (pasport, ID karta)\nTexpasport (qarz oluvchi nomida bo''lgan mashina)\nSug''urta polisi',
+ 59, 3000000, 10000000, 12, 12, 0, false, null, 'avto_drive'),
+('taxi_bandlik', 70, '🚖', 'Taxi-Bandlik', 'Taxi-Bandlik mikroqarzi', 'Taxi-Bandlik (taksi haydovchilari)',
+ E'Taksi faoliyati bilan shug''ullanuvchi shaxslarga',
+ E'Shaxsni tasdiqlovchi hujjat (pasport, ID karta)\nTexpasport (qarz oluvchi nomida bo''lgan mashina)\nSug''urta polisi\nBandlik guvohnomasi\nTaksichilik faoliyati uchun berilgan litsenziya\nOnlayn taksi ilovalaridagi tushum va buyurtmalar (Yandex Taxi, Best Taxi va h.k.)',
+ 56, 3000000, 10000000, 12, 12, 0, false, null, 'taxi_bandlik'),
+('oila', 80, '🏠', 'OILA mikroqarzi', 'Oila mikroqarzi', 'Chet elda ishlovchilar va ularning oilasi (OILA)',
+ E'Chet elda ishlovchi jismoniy shaxs o''zi yoki yaqin qarindoshlariga (ota-ona yoki turmush o''rtog''i) ajratiladi',
+ E'O''zi yoki yaqin qarindoshining chet elda ishlashini asoslovchi hujjatlar\nQarindoshlikni tasdiqlovchi hujjatlar (Nikoh guvohnomasi yoki my.gov.uz platformasidagi hujjatlar)\nKarta aylanmalari yoki xalqaro pul o''tkazmalari cheklari\nPatent (chet elda ishlovchi bo''lsa)\nBoshqa zarur hujjatlar kredit mutaxassisi tomonidan ma''lum qilinadi',
+ 56, 3000000, 10000000, 12, 12, 0, false, null, 'oila'),
+('oson', 90, '💳', 'OSON mikroqarzi', 'OSON mikroqarzi', 'OSON (rasmiy daromadsiz, karta aylanmasi bo''yicha)',
+ E'Rasmiy daromadga ega bo''lmagan jismoniy shaxslarga (karta aylanmasi bo''yicha)\n20 yoshdan yuqori, muomalaga layoqatli shaxslarga',
+ E'Pasport\nBank plastik kartasi', 65, 2000000, 5000000, 12, 12, 0, false, null, 'oson')
+on conflict (key) do nothing;
+
+-- ── Kalkulyator (/kredit): 1 marta tekin + har bir taklif qilingan odam uchun 3 marta ──
+-- Taklif faqat YANGI foydalanuvchi havola orqali kirib, telefonini tasdiqlaganda hisoblanadi.
+create table if not exists public.referrals (
+  invited_id  bigint primary key,                  -- taklif qilingan (bir odam bir marta)
+  inviter_id  bigint not null,                     -- taklif qilgan
+  bot         text,
+  confirmed   boolean not null default false,      -- telefon tasdiqlangach true
+  created_at  timestamptz not null default now()
+);
+create index if not exists referrals_inviter_idx on public.referrals (inviter_id) where confirmed;
+
+create table if not exists public.calc_quota (
+  user_id     bigint primary key,
+  used        int not null default 0,              -- necha marta ishlatgan
+  bonus       int not null default 0,              -- bosh admin qo'lda qo'shgan imkoniyat
+  updated_at  timestamptz not null default now()
+);
+
+-- p_consume=true: bitta imkoniyatni ishlatadi (qolmagan bo'lsa -1);
+-- p_consume=false: faqat qolgan imkoniyatlar sonini qaytaradi.
+create or replace function public.calc_quota_use(p_user bigint, p_free int, p_per_ref int, p_consume boolean)
+returns int language plpgsql security definer set search_path = public as $$
+declare v_used int; v_bonus int; v_allowed int;
+begin
+  insert into calc_quota (user_id) values (p_user) on conflict do nothing;
+  select used, bonus into v_used, v_bonus from calc_quota where user_id = p_user for update;
+  v_allowed := p_free + v_bonus
+             + p_per_ref * (select count(*) from referrals where inviter_id = p_user and confirmed);
+  if not p_consume then return greatest(v_allowed - v_used, 0); end if;
+  if v_used >= v_allowed then return -1; end if;
+  update calc_quota set used = used + 1, updated_at = now() where user_id = p_user;
+  return v_allowed - v_used - 1;
+end $$;
+
+-- ── Xavfsizlik: RLS yoqiladi, policy berilmaydi ───────────────────────────
+-- Natijada anon kalit hech narsani o'qiy/yoza olmaydi; faqat bot
+-- (service_role / sb_secret kaliti) kiradi. Kelajakdagi web versiya ham
+-- server tomonda shu kalit bilan ishlaydi.
+alter table public.bot_users          enable row level security;
+alter table public.bot_user_bots      enable row level security;
+alter table public.staff              enable row level security;
+alter table public.ad_counts          enable row level security;
+alter table public.ad_events          enable row level security;
+alter table public.ad_monthly_archive enable row level security;
+alter table public.tg_groups          enable row level security;
+alter table public.branches           enable row level security;
+alter table public.sub_channels       enable row level security;
+alter table public.media              enable row level security;
+alter table public.media_file_ids     enable row level security;
+alter table public.vacancies          enable row level security;
+alter table public.bot_kv             enable row level security;
+alter table public.products           enable row level security;
+alter table public.referrals          enable row level security;
+alter table public.calc_quota         enable row level security;
+
+revoke execute on function public.ad_register(bigint, date, bigint, bigint, text) from public, anon, authenticated;
+revoke execute on function public.ad_totals(date, date) from public, anon, authenticated;
+grant execute on function public.ad_register(bigint, date, bigint, bigint, text) to service_role;
+grant execute on function public.ad_totals(date, date) to service_role;
+revoke execute on function public.calc_quota_use(bigint, int, int, boolean) from public, anon, authenticated;
+grant execute on function public.calc_quota_use(bigint, int, int, boolean) to service_role;
+
+
+-- ═══════════════════════════════════════════════════════════════════════════
+--  KO'RISH UCHUN (Sheets o'rniga): "hisobot" sxemasidagi o'zbekcha jadvallar
+--  Supabase -> Table Editor -> yuqori chapdagi "schema" ro'yxatidan "hisobot"
+--  ni tanlang. Bular faqat ko'rish uchun (view) — ma'lumot asosiy jadvallardan
+--  avtomatik olinadi, alohida yangilash shart emas. API orqali ochilmaydi.
+-- ═══════════════════════════════════════════════════════════════════════════
+create schema if not exists hisobot;
+revoke all on schema hisobot from public, anon, authenticated;
+
+create or replace view hisobot.foydalanuvchilar as
+select row_number() over (order by u.created_at) as "T/r",
+       u.id                                    as "Telegram ID",
+       case when u.username is not null then '@' || u.username end as "Username",
+       u.first_name                            as "Ism",
+       u.last_name                             as "Familiya",
+       u.phone                                 as "Telefon",
+       to_char(u.created_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI') as "Qo'shilgan",
+       to_char(u.updated_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI') as "Oxirgi faollik",
+       (select string_agg(b.bot || ': ' || b.status, ', ' order by b.bot)
+          from public.bot_user_bots b where b.user_id = u.id) as "Botlar / holati"
+from public.bot_users u;
+
+create or replace view hisobot.xodimlar as
+select row_number() over (order by s.joined_at) as "T/r",
+       s.id as "Telegram ID",
+       case when s.username is not null then '@' || s.username end as "Username",
+       s.first_name as "Ism", s.last_name as "Familiya", s.phone as "Telefon",
+       to_char(s.birthday, 'DD.MM.YYYY') as "Tug'ilgan sana",
+       s.status as "Holati",
+       to_char(s.joined_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY') as "Qo'shilgan"
+from public.staff s;
+
+-- Sheets'dagidek: xodim × joriy oy kunlari (01..31) + jami
+create or replace view hisobot.reklama_joriy_oy as
+select trim(coalesce(s.first_name, '') || ' ' || coalesce(s.last_name, '')) as "Xodim",
+       s.status as "Holati",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 1), 0) as "01",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 2), 0) as "02",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 3), 0) as "03",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 4), 0) as "04",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 5), 0) as "05",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 6), 0) as "06",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 7), 0) as "07",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 8), 0) as "08",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 9), 0) as "09",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 10), 0) as "10",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 11), 0) as "11",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 12), 0) as "12",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 13), 0) as "13",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 14), 0) as "14",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 15), 0) as "15",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 16), 0) as "16",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 17), 0) as "17",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 18), 0) as "18",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 19), 0) as "19",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 20), 0) as "20",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 21), 0) as "21",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 22), 0) as "22",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 23), 0) as "23",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 24), 0) as "24",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 25), 0) as "25",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 26), 0) as "26",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 27), 0) as "27",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 28), 0) as "28",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 29), 0) as "29",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 30), 0) as "30",
+  coalesce(sum(c.count) filter (where extract(day from c.day) = 31), 0) as "31",
+  coalesce(sum(c.count), 0) as "Jami"
+from public.staff s
+left join public.ad_counts c
+  on c.staff_id = s.id
+ and c.day >= date_trunc('month', (now() at time zone 'Asia/Tashkent'))::date
+group by s.id, s.first_name, s.last_name, s.status
+order by "Jami" desc;
+
+-- Oylar kesimida jami (arxiv + joriy kunlik sonlar)
+create or replace view hisobot.reklama_oylik as
+with t as (
+  select staff_id, date_trunc('month', day)::date as month, sum(count) as total
+    from public.ad_counts group by 1, 2
+  union all
+  select staff_id, month, total from public.ad_monthly_archive
+)
+select trim(coalesce(s.first_name, '') || ' ' || coalesce(s.last_name, '')) as "Xodim",
+       to_char(t.month, 'YYYY-MM') as "Oy",
+       sum(t.total)                as "Jami"
+from t join public.staff s on s.id = t.staff_id
+group by 1, 2
+order by 2 desc, 3 desc;
+
+create or replace view hisobot.guruhlar as
+select g.title as "Guruh", g.chat_id as "Chat ID", g.bot as "Bot", g.status as "Holati",
+       g.link_mode as "Havola sozlamasi",
+       to_char(g.first_admin_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY') as "Admin bo'lgan",
+       to_char(g.checked_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI') as "Tekshirilgan"
+from public.tg_groups g;
+
+create or replace view hisobot.kredit_turlari as
+select p.sort as "Tartib", p.emoji || ' ' || p.title as "Kredit turi", p.rate as "Foiz",
+       p.min_amount as "Min summa", p.max_amount as "Max summa",
+       p.min_months as "Min oy", p.max_months as "Max oy",
+       case when p.active then 'Ha' else 'Yo''q' end as "Faol", p.key as "Kalit"
+from public.products p;
+
+create or replace view hisobot.statistika as
+select (select count(*) from public.bot_users)                                     as "Jami foydalanuvchi",
+       (select count(*) from public.bot_users where coalesce(phone, '') <> '')      as "Telefon bergan",
+       (select count(*) from public.bot_users
+         where created_at >= now() - interval '7 days')                             as "Oxirgi 7 kunda yangi",
+       (select count(distinct user_id) from public.bot_user_bots where status = 'Faol') as "Faol",
+       (select count(distinct user_id) from public.bot_user_bots where status = 'Bloklagan') as "Bloklagan",
+       (select count(*) from public.staff where status <> 'Chiqib ketdi')           as "Faol xodim",
+       (select count(*) from public.tg_groups where status = 'Faol')                as "Faol guruh";

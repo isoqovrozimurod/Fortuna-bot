@@ -1,83 +1,59 @@
-O'zbek tilida
 # 🤖 Fortuna-bot
 
-**Fortuna-bot** — bu Telegram bot bo‘lib, foydalanuvchilarga Fortuna Biznes Mikromoliya Tashkilotining kredit turlari bo‘yicha ma’lumot berish, hisob-kitob qilish va kredit grafigini ko‘rish imkonini beradi.
-https://t.me/Gallaorol_FBbot
+Fortuna Biznes mikromoliya tashkilotining Telegram boti: kredit turlari, kalkulyator, filiallar,
+valyuta kursi, vakansiyalar, reklama nazorati, kassa hisobotlari va bosh admin uchun web panel.
 
-![Python](https://img.shields.io/badge/Python-3.12%2B-blue)
-![Aiogram](https://img.shields.io/badge/Aiogram-3.7.0-blue)
-![Deploy](https://img.shields.io/badge/Deploy-Railway-green)
+Bitta kod ikki joyda ishlaydi (farqi faqat `BOT_TOKEN`):
+**@gallaorol_fbbot** (render.com) va **@fortunakredit_bot** (koyeb.com).
 
----
+## Tuzilishi
 
-## 🔧 Asosiy imkoniyatlar
-
-- Kredit turlari haqida interaktiv ma'lumotlar
-- Pensiya, ish haqi, garov asosida kredit hisoblash
-- Oylik to‘lov jadvalini grafik va jadval ko‘rinishida ko‘rsatish
-- HTML formatda javoblar
-- Yengil va tezkor aiogram 3.7 framework asosida
-
----
-
-## 🛠 Texnologiyalar
-
-- Python 3.12+
-- [Aiogram 3.7.0](https://docs.aiogram.dev/)
-- Dotenv (.env orqali sozlamalar)
-- Matplotlib (to‘lov jadval grafiklari uchun)
-
----
-
-## 🚀 Ishga tushirish (lokalda)
-
-```bash
-git clone https://github.com/isoqovrozimurod/Fortuna-bot.git
-cd Fortuna-bot
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-pip install -r requirements.txt
 ```
->prompt asosida tuzildi
-*********************************************************
-
-English version
-# 🤖 Fortuna-bot
-
-**Fortuna-bot** is a Telegram bot that provides users with information about various loan types offered by *Fortuna Business Microfinance Organization*. It allows users to calculate loans and view repayment schedules.
-https://t.me/Gallaorol_FBbot
-
-![Python](https://img.shields.io/badge/Python-3.12%2B-blue)
-![Aiogram](https://img.shields.io/badge/Aiogram-3.7.0-blue)
-![Deploy](https://img.shields.io/badge/Deploy-Railway-green)
-
----
-
-## 🔧 Key Features
-
-- Interactive information about different loan types
-- Loan calculation based on pension, salary, or collateral
-- Monthly payment schedule in both table and graph format
-- Responses in HTML style
-- Built with fast and lightweight Aiogram 3.7 framework
-
----
-
-## 🛠 Technologies Used
-
-- Python 3.12+
-- [Aiogram 3.7.0](https://docs.aiogram.dev/)
-- `python-dotenv` for environment configuration
-- `matplotlib` for generating payment schedule charts
-
----
-
-## 🚀 Running Locally
-
-```bash
-git clone https://github.com/isoqovrozimurod/Fortuna-bot.git
-cd Fortuna-bot
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
+main.py            kirish nuqtasi: routerlar, Redis qulfi, rejalashtirilgan ishlar
+keep_alive.py      health-check (/ , /health) + /panel web paneli
+core/              config, Supabase (db), media ombori, sozlamalar, rollar, referal, qulflar
+handlers/          bot bo'limlari (start, products, filial, editor, reklama, panel, ...)
+web/               bosh admin paneli (panel.py + panel.html)
+kassa/ konvertatsiya/ konveyer/   alohida modullar
+sql/bot_schema.sql Supabase jadvallari (bir marta SQL Editor'da ishga tushiriladi)
+tools/migrate_sheets_to_supabase.py   Google Sheets → Supabase bir martalik ko'chirish
+temp/              eski rasmlar (media omborida kalit bo'lmasa zaxira sifatida)
 ```
+
+## Muhit o'zgaruvchilari
+
+| Nomi | Izoh |
+|---|---|
+| `BOT_TOKEN` | Bot tokeni |
+| `ADMIN_ID` | Bosh admin — barcha qo'shish/tahrirlash/o'chirish faqat shunda |
+| `ADMINS` | Qo'shimcha adminlar (vergul bilan), faqat ko'rish huquqi |
+| `JOB_ID`, `BOSS_ID`, `GROUP_ID` | Scoring xodimi, kassa rahbari, reklama guruhi |
+| `MEDIA_CHANNEL_ID` | Rasm/video ombori — yopiq kanal (ikkala bot ham admin) |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` | Supabase (service_role kaliti — faqat serverda) |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Qulflar (ixtiyoriy, tavsiya etiladi) |
+| `SHARED_JOBS` | `1` — umumiy ishlar shu servisda, `0` — hech qachon, bo'sh — Redis qulfi hal qiladi |
+| `PUBLIC_URL` | Panel manzili (ixtiyoriy: Render/Koyeb manzili avtomatik aniqlanadi) |
+| `PANEL_SECRET` | Panel imzosi uchun qo'shimcha maxfiy so'z (ixtiyoriy) |
+| `GOOGLE_CREDENTIALS_B64` | Faqat kassa Sheets sinxroni va ko'chirish skripti uchun |
+
+## Birinchi ishga tushirish
+
+1. Supabase SQL Editor'da `sql/bot_schema.sql` ni ishga tushiring.
+2. Yopiq kanal oching, ikkala botni **admin** qiling, ID sini `MEDIA_CHANNEL_ID` ga yozing.
+3. Ma'lumotlarni ko'chiring:
+   `python tools/migrate_sheets_to_supabase.py` (sinov) → `--apply` → `--apply --media`.
+4. Ikkala servisni qayta deploy qiling.
+
+## Bosh admin buyruqlari
+
+- `/panel` — web panel havolasi (5 daqiqa, bir martalik). `/panel_yopish` — barcha sessiyalarni yopish.
+- `/tahrir` — kredit turlari, filiallar, telefonlar, matnlar, rasmlar, sozlamalarni bot ichida tahrirlash.
+- `/job` — vakansiyalar, `/broadcast`, `/xabar`, `/chanel`, `/reklama_reyting`, `/kassa`, `/hisobot` va boshqalar.
+- Rasm almashtirish: kanalga `#pensiya #almashtir` izohi bilan yangi rasm joylang.
+
+## Kalkulyator limiti
+
+`/kredit` kalkulyatori har foydalanuvchiga 1 marta tekin, keyin har bir taklif qilingan
+(telefonini tasdiqlagan) odam uchun +3 imkoniyat. Sonlar `/tahrir → Sozlamalar` dagi
+`calc_free` va `calc_per_ref` da o'zgaradi. Taklif havolasi: `/taklif`.
+Kredit turlari ichidagi kalkulyatorlar cheklanmagan.

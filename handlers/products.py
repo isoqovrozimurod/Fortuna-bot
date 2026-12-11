@@ -202,6 +202,8 @@ class FreeCalcFSM(StatesGroup):
 
 
 CANCEL_KB = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="❌ Bekor qilish", callback_data="kredit_cancel")]])
+RESULT_KB = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="🔁 Yana hisoblash", callback_data="free_calc")],
+                                                  [Btn(text="⬅️ Ortga", callback_data="back_to_menu")]])
 
 
 async def invite_text(user_id: int, left: int) -> tuple[str, InlineKeyboardMarkup]:
@@ -304,13 +306,14 @@ async def free_rate(msg: Message, bot: Bot, state: FSMContext):
     finally:
         with contextlib.suppress(Exception):
             await wait.delete()
-    if 0 <= left < 10 ** 6:
-        if left == 0:
-            text, kb = await invite_text(msg.from_user.id, 0)
-            await msg.answer(text, reply_markup=kb, disable_web_page_preview=True)
-        else:
-            await msg.answer(f"🧮 Qolgan imkoniyat: <b>{left}</b> ta. Yana hisoblash: /kredit\n"
-                             f"🎁 Ko'proq imkoniyat uchun do'stlaringizni taklif qiling: /taklif")
+    note = ""
+    if left == 0:
+        text, kb = await invite_text(msg.from_user.id, 0)
+        await msg.answer(text, reply_markup=kb, disable_web_page_preview=True)
+    elif 0 < left < 10 ** 6:
+        note = (f"\n\n🧮 Qolgan imkoniyat: <b>{left}</b> ta.\n"
+                "🎁 Ko'proq imkoniyat uchun do'stlaringizni taklif qiling: /taklif")
+    await msg.answer(f"✅ Hisob-kitob tayyor!{note}", reply_markup=RESULT_KB)
 
 
 @router.callback_query(F.data == "kredit_cancel")

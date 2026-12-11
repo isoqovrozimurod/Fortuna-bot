@@ -1,4 +1,4 @@
-"""Kredit to'lov jadvali: hisoblash + Pillow rasmi.
+"""Kredit to'lov jadvali: hisoblash + Pillow rasmi (uzun jadval — A4 PDF).
 
 Foydalanuvchi kalkulyatori (handlers/products.py) va admin /kredit
 (handlers/admin_tools.py) ikkalasi shu moduldan foydalanadi.
@@ -95,22 +95,26 @@ def _font(bold: bool, size: int):
         return ImageFont.load_default()
 
 
-def _render_sync(rows: list[list], title: str, amount: float) -> tuple[bytes, bool]:
-    body = [_HEADERS] + [[r[0], *[fmt(x) for x in r[1:]]] for r in rows]
+def _body(rows: list[list], amount: float) -> list[list]:
+    body = [[r[0], *[fmt(x) for x in r[1:]]] for r in rows]
     body.append(["Jami", fmt(sum(r[1] for r in rows[1:])), fmt(amount),
                  fmt(sum(r[3] for r in rows[1:])), "—"])
-    n = len(body)
-    s = 2 if n <= 70 else 1
+    return body
+
+
+def _draw(rows: list[list], title: str, s: int, height: int | None = None) -> Image.Image:
+    """Sarlavha + ustun nomlari + qatorlar. height berilsa — sahifa balandligi (PDF)."""
+    body = [_HEADERS] + rows
     col_w = [w * s for w in _COL_W]
     row_h, pad, title_h, fs = 30 * s, 16 * s, 40 * s, 15 * s
     font, bold, big = _font(False, fs), _font(True, fs), _font(True, int(fs * 1.15))
-    w, h = sum(col_w) + pad * 2, row_h * n + pad * 2 + title_h
-    img = Image.new("RGB", (w, h), "white")
+    w = sum(col_w) + pad * 2
+    img = Image.new("RGB", (w, height or row_h * len(body) + pad * 2 + title_h), "white")
     draw = ImageDraw.Draw(img)
     draw.text((pad, pad), title, fill="#003366", font=big)
     for ri, row in enumerate(body):
         y, x = pad + title_h + ri * row_h, pad
-        edge = ri in (0, n - 1)
+        edge = ri == 0 or row[0] == "Jami"
         for ci, (cell, cw) in enumerate(zip(row, col_w)):
             bg = (_CLR["edge"] if edge else _CLR["pay"] if ci == 3
                   else _CLR["even"] if ri % 2 == 0 else _CLR["white"])
@@ -122,21 +126,51 @@ def _render_sync(rows: list[list], title: str, amount: float) -> tuple[bytes, bo
                 tw = draw.textlength(str(cell), font=f)
                 draw.text((x + (cw - tw) / 2, y + row_h / 2 - 6), str(cell), fill="#111111", font=f)
             x += cw
+    return img
+
+
+def _render_sync(rows: list[list], title: str, amount: float) -> tuple[bytes, bool]:
+    body = _body(rows, amount)
+    img = _draw(body, title, 2 if len(body) < 70 else 1)
+    w, h = img.size
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue(), (w + h <= PHOTO_MAX_SUM and max(w, h) / min(w, h) <= PHOTO_MAX_RATIO)
 
 
+PDF_FROM_MONTHS = 48            # bundan uzun jadval A4 PDF bo'lib keladi
+_PDF_SCALE = 2                  # ~200 dpi: shrift A4 sahifada ~11 pt, sahifa ~0.4 MB
+
+
+def _render_pdf_sync(rows: list[list], title: str, amount: float) -> bytes:
+    """Jadvalni A4 sahifalarga bo'ladi: har sahifada sarlavha va ustun nomlari takrorlanadi."""
+    body, s = _body(rows, amount), _PDF_SCALE
+    w = (sum(_COL_W) + 32) * s
+    h = round(w * 2 ** 0.5)                                    # A4 nisbati
+    per = (h - 32 * s - 40 * s) // (30 * s) - 1                # sahifadagi qatorlar (ustun nomisiz)
+    chunks = [body[i:i + per] for i in range(0, len(body), per)]
+    if len(chunks) > 1 and len(chunks[-1]) == 1:               # "Jami" yolg'iz qolmasin
+        chunks[-2:] = [chunks[-2][:-1], chunks[-2][-1:] + chunks[-1]]
+    pages = [_draw(c, f"{title}   ·   {i}/{len(chunks)}-sahifa", s, h) for i, c in enumerate(chunks, 1)]
+    buf = io.BytesIO()
+    pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:],
+                  resolution=w / 8.27, quality=80)            # 8.27 dyuym — A4 eni
+    return buf.getvalue()
+
+
 async def send_schedules(bot: Bot, chat_id: int, amount: float, rate: float, months: int,
                          label: str, footer: str = "", grace_days: int = 0,
                          show_rate: bool = False) -> None:
-    """Annuitet va differensial jadvallarni rasm (yoki juda uzun bo'lsa fayl) qilib yuboradi."""
+    """Annuitet va differensial jadvallar: 48 oygacha rasm, undan uzuni A4 PDF."""
     loop = asyncio.get_running_loop()
     for kind, fn in (("Annuitet", annuity), ("Differensial", differential)):
-        rows = fn(amount, rate, months, grace_days)
-        data, as_photo = await loop.run_in_executor(
-            None, partial(_render_sync, rows, f"{label} | {kind}", amount))
-        file = BufferedInputFile(data, filename=f"{uuid.uuid4().hex[:8]}.png")
+        rows, title = fn(amount, rate, months, grace_days), f"{label} | {kind}"
+        if months > PDF_FROM_MONTHS:
+            data = await loop.run_in_executor(None, partial(_render_pdf_sync, rows, title, amount))
+            file, as_photo = BufferedInputFile(data, filename=f"{kind}_{months}_oy.pdf"), False
+        else:
+            data, as_photo = await loop.run_in_executor(None, partial(_render_sync, rows, title, amount))
+            file = BufferedInputFile(data, filename=f"{uuid.uuid4().hex[:8]}.png")
         caption = f"📄 <b>{kind} jadval</b>\n{fmt(amount)} so'm | {months} oy"
         if show_rate:                       # faqat /kredit: foizni foydalanuvchining o'zi kiritgan
             caption += f" | {rate:g}%"

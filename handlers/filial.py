@@ -6,6 +6,7 @@ o'zgartiradi. /filiallar hamma uchun ochiq (avval foydalanuvchiga "⛔" chiqardi
 from __future__ import annotations
 
 import contextlib
+import html
 import logging
 
 from aiogram import Bot, F, Router
@@ -57,11 +58,12 @@ async def coords_of(b: dict) -> tuple[float, float] | None:
 
 async def branch_text(b: dict, full: bool = False) -> str:
     def line(label: str, key: str) -> str | None:
-        return f"{label}: {b[key]}" if b.get(key) else None
+        return f"{label}: {html.escape(str(b[key]))}" if b.get(key) else None
 
-    head = [f"🏢 <b>{b.get('name')}</b>", ""]
+    esc = lambda v: html.escape(str(v)) if v else "—"   # noqa: E731
+    head = [f"🏢 <b>{esc(b.get('name'))}</b>", ""]
     if full:
-        head += [f"🏙 Viloyat: {b.get('region') or '—'}", f"🏘 Tuman: {b.get('district') or '—'}"]
+        head += [f"🏙 Viloyat: {esc(b.get('region'))}", f"🏘 Tuman: {esc(b.get('district'))}"]
     body = [line("📍 Manzil", "address")]
     if full:
         body += ["", line("👤 Boshqaruvchi", "manager"), line("📱 Shaxsiy", "manager_phone"),
@@ -72,11 +74,11 @@ async def branch_text(b: dict, full: bool = False) -> str:
         body.append(line("👷 Mas'ul xodim", "responsible"))
     body += ["", f"📲 Call-markaz: <b>{await content.get('call_center')}</b>"]
     if b.get("internal_number"):
-        body += [f"🔢 Ichki nomer: <b>{b['internal_number']}</b>",
-                 f"<i>(Qo'ng'iroq qiling va <b>{b['internal_number']}</b> ni tering)</i>"]
-    url = b.get("map_url_full") or b.get("map_url")
-    if url:
-        body.append(f"\n🗺 <a href='{url}'>Google Maps</a>")
+        num = html.escape(str(b["internal_number"]))
+        body += [f"🔢 Ichki nomer: <b>{num}</b>", f"<i>(Qo'ng'iroq qiling va <b>{num}</b> ni tering)</i>"]
+    url = b.get("map_url") or b.get("map_url_full")      # qisqa havola afzal
+    if url:   # URL'da ' va & bo'lishi mumkin — ekranlanmasa Telegram matnni rad etadi
+        body.append(f'\n🗺 <a href="{html.escape(url, quote=True)}">Google Maps</a>')
     return "\n".join(x for x in head + body if x is not None)
 
 
@@ -148,8 +150,13 @@ async def cb_branch(call: CallbackQuery, bot: Bot, state: FSMContext):
         sent.append((await bot.send_location(uid, latitude=coords[0], longitude=coords[1])).message_id)
     regs = await regions()
     back = f"br:back:{regs.index(b['region'])}" if b.get("region") in regs else "br:list"
-    msg = await bot.send_message(uid, await branch_text(b, full=is_admin(uid)),
-                                 reply_markup=ikb([[("⬅️ Orqaga", back)]]), disable_web_page_preview=True)
+    text, kb = await branch_text(b, full=is_admin(uid)), ikb([[("⬅️ Orqaga", back)]])
+    try:
+        msg = await bot.send_message(uid, text, reply_markup=kb, disable_web_page_preview=True)
+    except Exception:  # noqa: BLE001 — matn buzilgan bo'lsa ham ma'lumot va tugma chiqsin
+        logger.exception("Filial matni yuborilmadi (id=%s)", b.get("id"))
+        msg = await bot.send_message(uid, text, reply_markup=kb, parse_mode=None,
+                                     disable_web_page_preview=True)
     sent.append(msg.message_id)
     await state.update_data(br_msgs=sent)
 

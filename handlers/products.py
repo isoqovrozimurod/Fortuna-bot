@@ -125,8 +125,8 @@ async def cb_calc(call: CallbackQuery, state: FSMContext):
     if p.get("car_year") and p.get("new_car_rate"):
         await state.set_state(CalcFSM.year)
         return await call.message.answer(
-            f"🚘 So'nggi 5 yilda ishlab chiqarilgan avtomashinalar uchun foiz "
-            f"{float(p['new_car_rate']):g}% (odatiy {float(p['rate']):g}%).\n\n"
+            "🚘 So'nggi 5 yilda ishlab chiqarilgan avtomashinalar uchun "
+            "foiz stavkasidan chegirma mavjud.\n\n"
             "<b>Avtomobil ishlab chiqarilgan yilini kiriting:👇</b>", reply_markup=BACK_KB)
     await ask_amount(call.message, state, snap)
 
@@ -287,7 +287,7 @@ async def free_rate(msg: Message, bot: Bot, state: FSMContext):
     wait = await msg.answer("⏳ Jadval tayyorlanmoqda...")
     try:
         await loan.send_schedules(bot, msg.chat.id, data["amount"], rate, data["months"],
-                                  label=f"{data['months']} oy | {rate:g}%")
+                                  label=f"{data['months']} oy | {rate:g}%", show_rate=True)
     except Exception:  # noqa: BLE001
         logger.exception("/kredit jadvali yuborilmadi")
         await msg.answer("❌ Jadvalni tayyorlashda xato. Qayta urinib ko'ring: /kredit")

@@ -92,14 +92,14 @@ async def office_location() -> tuple[float, float] | None:
 async def contact_text() -> str:
     s = await get_all()
     return (f"{s['work_hours']}\n📍Manzil: {s['address']}\n🔎Mo'ljal: {s['landmark']}\n"
-            f"📲 Call-markaz: <b>{s['call_center']}</b>\n"
+            f"\n📲 Call-markaz: <b>{s['call_center']}</b>\n\n"
             f"{s['phones']}\n<b>Telegram:</b> {s['telegram']}\n\n"
             f"🤖 <b>Telegram bot:</b> {s['bot_link']}")
 
 
 async def promo_text() -> str:
     s = await get_all()
-    return (f"{s['promo']}\n\n📲 Call-markaz: <b>{s['call_center']}</b>\n"
+    return (f"{s['promo']}\n\n📲 Call-markaz: <b>{s['call_center']}</b>\n\n"
             f"{s['phones']}\n{s['telegram']}\n\n{s['work_hours']}\n"
             f"📍Manzil: {s['address']}\n🔎Mo'ljal: {s['landmark']}")
 
@@ -151,7 +151,7 @@ async def product_card(p: dict) -> str:
     docs = _lines(p.get("documents"))
     if docs:
         out += ["", "📋 <b>Talab qilinadigan hujjatlar:</b>"] + [f"  • {d}" for d in docs]
-    out += ["", "<b>Murojaat uchun:</b>", f"📲 Call-markaz: <b>{await get('call_center')}</b>",
+    out += ["", "<b>Murojaat uchun:</b>", f"📲 Call-markaz: <b>{await get('call_center')}</b>", "",
             await get("product_phones"), "",
             f"🤖 <b>Telegram bot:</b> {await get('bot_link')}"]
     return "\n".join(out)

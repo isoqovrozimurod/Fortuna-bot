@@ -128,7 +128,8 @@ def _render_sync(rows: list[list], title: str, amount: float) -> tuple[bytes, bo
 
 
 async def send_schedules(bot: Bot, chat_id: int, amount: float, rate: float, months: int,
-                         label: str, footer: str = "", grace_days: int = 0) -> None:
+                         label: str, footer: str = "", grace_days: int = 0,
+                         show_rate: bool = False) -> None:
     """Annuitet va differensial jadvallarni rasm (yoki juda uzun bo'lsa fayl) qilib yuboradi."""
     loop = asyncio.get_running_loop()
     for kind, fn in (("Annuitet", annuity), ("Differensial", differential)):
@@ -136,7 +137,9 @@ async def send_schedules(bot: Bot, chat_id: int, amount: float, rate: float, mon
         data, as_photo = await loop.run_in_executor(
             None, partial(_render_sync, rows, f"{label} | {kind}", amount))
         file = BufferedInputFile(data, filename=f"{uuid.uuid4().hex[:8]}.png")
-        caption = f"📄 <b>{kind} jadval</b>\n{fmt(amount)} so'm | {months} oy | {rate:g}%"
+        caption = f"📄 <b>{kind} jadval</b>\n{fmt(amount)} so'm | {months} oy"
+        if show_rate:                       # faqat /kredit: foizni foydalanuvchining o'zi kiritgan
+            caption += f" | {rate:g}%"
         if footer:
             caption += f"\n{footer}"
         send = bot.send_photo if as_photo else bot.send_document

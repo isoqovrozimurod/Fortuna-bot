@@ -5,7 +5,7 @@ calculator.py dagi qattiq yozilgan CFG. Endi hammasi `products` jadvalidan
 olinadi — bosh admin /tahrir orqali o'zgartiradi yoki yangi tur qo'shadi.
 
 /kredit — erkin kalkulyator (istalgan summa/muddat/foiz). Har kimga 1 marta tekin,
-har bir taklif qilgan odami uchun +3 marta (core/referral.py). Adminlarga cheklovsiz.
+har bir taklif qilgan odami uchun +3 marta, sub_adminga +5 (core/referral.py). Adminlarga cheklovsiz.
 /taklif — shaxsiy taklif havolasi va qolgan imkoniyatlar.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
 
 from core import content, loan, media, referral, runtime
-from core.auth import is_admin
+from core.auth import is_admin, staff_ids
 from core.config import TZ
 
 logger = logging.getLogger(__name__)
@@ -214,6 +214,8 @@ async def invite_text(user_id: int, left: int) -> tuple[str, InlineKeyboardMarku
                 f"<b>+{bonus}</b> bonus imkoniyat beriladi.\n\n"
                 f"👥 Taklif qilganlaringiz: <b>{invited}</b>\n🔗 Havolangiz:\n{referral.link(user_id)}"), kb
     _, per_ref = await referral.limits()
+    if user_id in await staff_ids():          # sub_admin: har bir taklif uchun ko'proq
+        per_ref = await referral.admin_bonus()
     head = (f"🧮 Sizda <b>{left}</b> ta hisoblash imkoniyati bor." if left > 0 else
             "🧮 <b>Hisoblash imkoniyatlaringiz tugadi.</b>")
     text = (f"{head}\n\n🎁 Har bir do'stingizni taklif qilsangiz — <b>+{per_ref}</b> imkoniyat.\n"

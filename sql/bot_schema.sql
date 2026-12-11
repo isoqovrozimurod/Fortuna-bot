@@ -265,15 +265,17 @@ insert into public.products (key, sort, emoji, title, heading, audience, conditi
  E'Pasport\nBank plastik kartasi', 65, 2000000, 5000000, 12, 12, 0, false, null, 'oson')
 on conflict (key) do nothing;
 
--- ── Kalkulyator (/kredit): 1 marta tekin + har bir taklif qilingan odam uchun 3 marta ──
+-- ── Kalkulyator (/kredit): 1 marta tekin + har bir taklif uchun 3 marta (sub_adminga 5) ──
 -- Taklif faqat YANGI foydalanuvchi havola orqali kirib, telefonini tasdiqlaganda hisoblanadi.
 create table if not exists public.referrals (
   invited_id  bigint primary key,                  -- taklif qilingan (bir odam bir marta)
   inviter_id  bigint not null,                     -- taklif qilgan
   bot         text,
   confirmed   boolean not null default false,      -- telefon tasdiqlangach true
+  reward      int,                                 -- null: calc_per_ref (3); sub_admin taklifi: calc_admin_ref (5)
   created_at  timestamptz not null default now()
 );
+alter table public.referrals add column if not exists reward int;
 create index if not exists referrals_inviter_idx on public.referrals (inviter_id) where confirmed;
 
 create table if not exists public.calc_quota (
@@ -292,7 +294,8 @@ begin
   insert into calc_quota (user_id) values (p_user) on conflict do nothing;
   select used, bonus into v_used, v_bonus from calc_quota where user_id = p_user for update;
   v_allowed := p_free + v_bonus
-             + p_per_ref * (select count(*) from referrals where inviter_id = p_user and confirmed);
+             + coalesce((select sum(coalesce(reward, p_per_ref)) from referrals
+                         where inviter_id = p_user and confirmed), 0);
   if not p_consume then return greatest(v_allowed - v_used, 0); end if;
   if v_used >= v_allowed then return -1; end if;
   update calc_quota set used = used + 1, updated_at = now() where user_id = p_user;

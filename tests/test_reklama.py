@@ -113,7 +113,9 @@ def test_day_report_to_group_and_admin(ads):
     for text in (gt, at):
         assert text.index("Aziz") < text.index("Chala") < text.index("Bobur") < text.index("Umuman") < text.index("Vali")
         assert text.count("👔 <b>Boshliq:</b>") == 1 and text.count(f"id={BOSS}") == 1   # ro'yxatda yo'q
-    assert "Tanbeh" not in gt and reklama.REPRIMAND in gt and reklama.REPRIMAND not in at and any(p in gt for p in reklama.PRAISE)
+    assert "Tanbeh" not in gt and reklama.REPRIMAND in gt and reklama.REPRIMAND not in at
+    assert not any(p in gt for p in reklama.PRAISE)               # 3 tadan 1 tasi bajardi — umumiy maqtov yo'q
+    assert "3 xodimdan faqat 1 nafari" in gt and "rahmat: <b>Aziz</b>" in gt
     assert "Telefon raqami" in at and "Telefon raqami" not in gt
 
 
@@ -185,3 +187,24 @@ def test_boss_never_ranked_in_stats(ads, posted):
                  asyncio.run(reklama.rating_text(datetime(2026, 12, 7).date(), datetime(2026, 12, 13).date()))):
         assert "3 xodim" in text and text.count(f"id={BOSS}") == 1
         assert ("ta screenshot" in text) == bool(posted)
+
+
+@pytest.mark.parametrize("done, n, text, praise", [
+    (0, 10, "birorta xodim ham rejani bajarmadi", False),
+    (1, 10, "10 xodimdan faqat 1 nafari", False),
+    (4, 10, "10 xodimdan faqat 4 nafari", False),
+    (5, 10, "10 xodimdan 5 nafari", False),
+    (9, 10, "rahmat: <b>9 nafar xodim</b>", False),
+    (10, 10, "Barcha xodimlar rejani bajardi", True),
+])
+def test_closing_matches_result(done, n, text, praise):
+    """Umumiy maqtov faqat hamma bajarganda chiqadi."""
+    out = reklama.closing([{"name": f"X{i}", "count": 2 if i < done else 1, "goal": 2} for i in range(n)])
+    assert text in out and any(p in out for p in reklama.PRAISE) == praise
+
+
+def test_no_medal_for_zero(ads):
+    ads.clear()
+    for text in (asyncio.run(reklama.period_text("stat_weekly")),
+                 asyncio.run(reklama.rating_text(datetime(2026, 12, 7).date(), datetime(2026, 12, 13).date()))):
+        assert not any(m in text for m in "🥇🥈🥉")

@@ -297,7 +297,7 @@ def stat_text(stats: list[dict], label: str, d_from: date, d_to: date) -> str:
              f"👥 {len(stats)} xodim | 📸 Jami: {total} ta", f"{bar(pct, 100)} {pct}%", "➖" * 10]
     medals = ["🥇", "🥈", "🥉"]
     for i, u in enumerate(stats):
-        lines.append(f"\n{medals[i] if i < 3 else f'{i + 1}.'} {mention(u['id'], u['name'])}\n   {score(u, ideal)}")
+        lines.append(f"\n{medals[i] if i < 3 and u['total'] else f'{i + 1}.'} {mention(u['id'], u['name'])}\n   {score(u, ideal)}")
     return "\n".join(lines)
 
 
@@ -324,7 +324,7 @@ async def rating_text(d_from: date, d_to: date, title: str = "🏆 <b>REYTING</b
     lines = [title, f"📅 {d_from:%d.%m.%Y} — {d_to:%d.%m.%Y}",
              f"👥 {len(stats)} xodim | 📸 Jami: {sum(u['total'] for u in stats)} ta", "➖" * 10, "\n<b>🌟 TOP-3:</b>"]
     for i, u in enumerate(stats):
-        head = f"{medals[i]} {'⭐' * (3 - i)}" if i < 3 else f"{i + 1}."
+        head = f"{medals[i]} {'⭐' * (3 - i)}" if i < 3 and u["total"] else f"{i + 1}."
         if i == 3:
             lines.append("➖" * 10)
         lines.append(f"\n{head} {mention(u['id'], u['name'])}\n   {score(u, ideal)}")
@@ -416,6 +416,20 @@ PRAISE = ["Barakalla! Mas'uliyat va intizom uchun rahmat. 👏", "Ajoyib natija!
 REPRIMAND = "Bugungi vazifani bajarmaganlar, ertaga bunday holat takrorlanmasin!"
 
 
+def closing(rows: list[dict]) -> str:
+    """Kun yakunidagi xulosa — natijaga mos: umumiy maqtov FAQAT hamma bajarganda,
+    aks holda holat ochiq aytiladi va faqat bajarganlarning o'ziga rahmat yoziladi."""
+    done, n = [r for r in rows if r["count"] >= r["goal"]], len(rows)
+    if len(done) == n:
+        return f"🏆 <b>Barcha xodimlar rejani bajardi!</b>\n<i>{random.choice(PRAISE)}</i>"
+    if not done:
+        return "📉 <b>Bugun birorta xodim ham rejani bajarmadi.</b>"
+    who = (", ".join(html.escape(r["name"]) for r in done) if len(done) <= 3 else f"{len(done)} nafar xodim")
+    few = len(done) * 2 < n
+    return (f"{'📉' if few else '📈'} <b>{n} xodimdan {'faqat ' if few else ''}{len(done)} nafari rejani bajardi.</b>\n"
+            f"👏 Rejani bajargani uchun rahmat: <b>{who}</b>")
+
+
 def day_text(rows: list[dict]) -> str:
     """Kun yakuni: kim qancha yuborgan, kim chala bajargan, kim umuman yubormagan."""
     done = [r for r in rows if r["count"] >= r["goal"]]
@@ -440,9 +454,7 @@ async def day_report(bot: Bot) -> None:
     if not settings.group_id or not (rows := await today_rows()):
         return
     text, boss = day_text(rows), await boss_line(now().date(), now().date())
-    group = text + "\n\n" + "➖" * 10
-    if any(r["count"] >= r["goal"] for r in rows):
-        group += f"\n🏆 <i>{random.choice(PRAISE)}</i>"
+    group = f"{text}\n\n{'➖' * 10}\n{closing(rows)}"
     if now().weekday() < 5 and any(r["count"] < r["goal"] for r in rows):
         group += f"\n❗ <b>{REPRIMAND}</b>\n📌 {CHANNEL_LINK}"
     text += boss
@@ -474,7 +486,7 @@ async def monthly_rating(bot: Bot) -> None:
         return
     d_to = today - timedelta(days=1)
     text = await rating_text(d_to.replace(day=1), d_to, "🎉 <b>OY REYTINGI E'LON QILINMOQDA!</b>")
-    text += f"\n\n👏 <b>Barcha ishtirokchilarga rahmat!</b>\nKeyingi oy ham davom eting! 💪\n📌 {CHANNEL_LINK}"
+    text += f"\n\n👏 <b>Faol qatnashganlarga rahmat!</b>\nYangi oyda hamma rejani to'liq bajarsin! 💪\n📌 {CHANNEL_LINK}"
     await report(bot, text)
 
 

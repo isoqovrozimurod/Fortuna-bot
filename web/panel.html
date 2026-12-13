@@ -391,7 +391,7 @@ async function Contest(){
       <div class="kpi"><b>${works}</b><span>Yuborilgan ish</span></div>
       <div class="kpi"><b>${fmtN(money)}</b><span>Yutilgan summa, so'm</span></div></div>
       ${D.weeks.length?`<div class="card"><h3>🏅 Xodimlar bo'yicha umumiy natija</h3><div class="wrap" style="max-height:320px"><table><thead><tr><th class="num">T/r</th><th class="stick">Xodim</th>
-      ${["Yuborgan ishi","O'rtacha ball","Jami ball","🎨 1-yo'nalish g'olibi","📣 2-yo'nalish g'olibi","Yutgan summa, so'm"].map(x=>`<th class="num">${x}</th>`).join("")}</tr></thead>
+      ${["Yuborgan ishi","O'rtacha ball","Jami ball","🎨 1-yo'nalish (Creator) g'olibi","📣 2-yo'nalish (Screenshot) g'olibi","Yutgan summa, so'm"].map(x=>`<th class="num">${x}</th>`).join("")}</tr></thead>
       <tbody>${D.people.map((p,i)=>`<tr><td class="num mute">${i+1}</td><td class="stick"><b>${esc(p.name)}</b></td><td class="num">${p.sent||""}</td><td class="num">${p.scored?(p.points/p.scored).toFixed(1):""}</td>
       <td class="num">${p.points||""}</td><td class="num">${p.win_1?p.win_1+" marta":""}</td><td class="num">${p.win_2?p.win_2+" marta":""}</td><td class="num"><b>${p.sum?fmtN(p.sum):""}</b></td></tr>`).join("")}</tbody></table></div></div>
       <div class="bar"><select id="cw"><option value="">Barcha haftalar</option>${D.weeks.map(w=>`<option value="${w.id}" ${String(w.id)===week?"selected":""}>${esc(w.period)}</option>`).join("")}</select>

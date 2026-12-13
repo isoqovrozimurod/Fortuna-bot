@@ -17,7 +17,6 @@ import random
 from datetime import date, datetime, timedelta
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramForbiddenError
 from aiogram.filters import IS_MEMBER, IS_NOT_MEMBER, ChatMemberUpdatedFilter, Command
 from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
 
@@ -104,6 +103,21 @@ async def send_long(bot: Bot, chat_id: int, text: str) -> None:
         cut = len(text) if len(text) <= 3800 else (text.rfind("\n", 0, 3800) if text.rfind("\n", 0, 3800) > 0 else 3800)
         await bot.send_message(chat_id, text[:cut], disable_web_page_preview=True)
         text = text[cut:].lstrip("\n")
+
+
+async def report(bot: Bot, text: str, chat_id: int = 0) -> None:
+    """Guruh hisoboti: oxirida boshliq belgilanadi — unga bildirishnoma boradi va u ko'radi."""
+    chat_id = chat_id or settings.group_id
+    if boss := settings.kassa_boss_id:
+        name = "Boshliq"
+        with contextlib.suppress(DBError):
+            rows = await db.select("staff", select="first_name,last_name", id=f"eq.{boss}")
+            name = name_of(rows[0]) if rows else name
+        text += f"\n\n👔 <b>Nazorat uchun:</b> {mention(boss, name)}"
+    try:
+        await send_long(bot, chat_id, text)
+    except Exception as e:  # noqa: BLE001
+        logger.error("Hisobot yuborilmadi (%s): %s", chat_id, e)
 
 
 @router.chat_member(ChatMemberUpdatedFilter(IS_NOT_MEMBER >> IS_MEMBER))
@@ -372,8 +386,7 @@ async def check_screenshots(bot: Bot) -> None:
         lines.append("\n❌ <b>Hali bajarmadi:</b>")
         lines += [f"{i}. {row_line(r)} — {debt_note(r)}" for i, r in enumerate(debt, 1)]
         lines += ["\n" + "➖" * 10, "❗ <b>Reklama tarqatib screenshot yuborsin!</b>", f"📌 {CHANNEL_LINK}"]
-    with contextlib.suppress(TelegramForbiddenError):
-        await send_long(bot, settings.group_id, "\n".join(lines))
+    await report(bot, "\n".join(lines))
     with contextlib.suppress(Exception):
         await bot.send_message(settings.admin_id, f"📊 <b>{now():%H:%M}</b>\n{bar(pct, 100)} {pct}%\n"
                                                   f"✅ {len(done)}  ❌ {len(debt)} / {len(rows)}")
@@ -436,11 +449,11 @@ async def day_report(bot: Bot) -> None:
     if no_phone := [r for r in rows if not (r["s"].get("phone") or "").strip()]:
         text += "\n\n📱 <b>Telefon raqami kiritilmagan xodimlar:</b>\n" + \
                 ", ".join(mention(r["id"], r["name"]) for r in no_phone)
-    for chat, body in ((settings.group_id, group), (settings.admin_id, text)):
-        try:                                    # biriga yuborilmasa ham ikkinchisiga boradi
-            await send_long(bot, chat, body)
-        except Exception as e:  # noqa: BLE001
-            logger.error("Kun yakuni yuborilmadi (%s): %s", chat, e)
+    await report(bot, group)                    # xato bo'lsa ham adminga boradi
+    try:
+        await send_long(bot, settings.admin_id, text)
+    except Exception as e:  # noqa: BLE001
+        logger.error("Kun yakuni adminga yuborilmadi: %s", e)
 
 
 async def weekly_rating(bot: Bot) -> None:
@@ -451,8 +464,7 @@ async def weekly_rating(bot: Bot) -> None:
     today = now().date()
     d_to = today - timedelta(days=today.weekday() + 1)         # oxirgi tugagan yakshanba
     text = await rating_text(d_to - timedelta(days=6), d_to, "🏆 <b>HAFTALIK REYTING</b>")
-    with contextlib.suppress(TelegramForbiddenError):
-        await send_long(bot, settings.group_id, text + f"\n\n💪 <b>Yangi haftada ham omad!</b>\n📌 {CHANNEL_LINK}")
+    await report(bot, text + f"\n\n💪 <b>Yangi haftada ham omad!</b>\n📌 {CHANNEL_LINK}")
 
 
 async def monthly_rating(bot: Bot) -> None:
@@ -463,8 +475,7 @@ async def monthly_rating(bot: Bot) -> None:
     d_to = today - timedelta(days=1)
     text = await rating_text(d_to.replace(day=1), d_to, "🎉 <b>OY REYTINGI E'LON QILINMOQDA!</b>")
     text += f"\n\n👏 <b>Barcha ishtirokchilarga rahmat!</b>\nKeyingi oy ham davom eting! 💪\n📌 {CHANNEL_LINK}"
-    with contextlib.suppress(TelegramForbiddenError):
-        await send_long(bot, settings.group_id, text)
+    await report(bot, text)
 
 
 # main.py shu ro'yxatni SHARED_JOBS qulfi bilan rejalashtiradi (faqat bitta bot bajaradi)
@@ -506,7 +517,7 @@ async def cmd_check(msg: Message, bot: Bot):
 async def cmd_rating(msg: Message, bot: Bot):
     d_to = now().date()
     text = await rating_text(d_to - timedelta(days=29), d_to, "🏆 <b>OYLIK REYTING</b>")
-    await send_long(bot, settings.group_id or msg.chat.id, text)
+    await report(bot, text, settings.group_id or msg.chat.id)
     with contextlib.suppress(Exception):
         await msg.delete()
 

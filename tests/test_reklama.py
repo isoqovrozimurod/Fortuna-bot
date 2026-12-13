@@ -46,6 +46,10 @@ def ads(monkeypatch):
     monkeypatch.setattr(reklama, "settings", replace(reklama.settings, kassa_boss_id=BOSS, group_id=GROUP, admin_id=ADMIN))
     monkeypatch.setattr(reklama.db, "rpc", rpc)
     monkeypatch.setattr(reklama, "active_staff", active)
+
+    async def select(table, **_):
+        return [people[0]]                                   # boshliqning ismi
+    monkeypatch.setattr(reklama.db, "select", select)
     monkeypatch.setattr(reklama, "now", lambda: datetime(2026, 12, 14, 18, 10, tzinfo=reklama.TZ))    # dushanba
     return totals
 
@@ -77,7 +81,7 @@ def test_boss_counted_if_he_posts(ads):
     asyncio.run(reklama.day_report(bot))
     text = bot.sent[0][1]
     assert "Xodimlar: 3" in text and "rejadan tashqari" in text
-    assert text.index("Umuman") < text.index("Boshliq")
+    assert text.index("Umuman") < text.index("rejadan tashqari")
     assert "Boshliq" in asyncio.run(reklama.period_text("stat_daily"))
 
 
@@ -108,7 +112,7 @@ def test_day_report_to_group_and_admin(ads):
     assert (g, a) == (GROUP, ADMIN)
     for text in (gt, at):
         assert text.index("Aziz") < text.index("Chala") < text.index("Bobur") < text.index("Umuman") < text.index("Vali")
-        assert "Boshliq" not in text
+    assert "Boshliq" not in at and gt.count("Boshliq") == 1      # ro'yxatda yo'q, faqat belgilangan
     assert "Tanbeh" in gt and any(p in gt for p in reklama.PRAISE)
     assert "Telefon raqami" in at and "Telefon raqami" not in gt
 
@@ -159,3 +163,13 @@ def test_weekly_rating_last_full_week(ads, monkeypatch):
     cron = dict(reklama.JOBS)[reklama.weekly_rating]
     t = CronTrigger(timezone=reklama.TZ, **cron).get_next_fire_time(None, datetime(2026, 12, 13, tzinfo=reklama.TZ))
     assert t.strftime("%d %H:%M") == "14 08:30"
+
+
+@pytest.mark.parametrize("job", [reklama.check_screenshots, reklama.day_report, reklama.weekly_rating,
+                                 reklama.monthly_rating])
+def test_boss_tagged_in_every_group_report(ads, monkeypatch, job):
+    monkeypatch.setattr(reklama, "now", lambda: datetime(2027, 2, 1, 10, 0, tzinfo=reklama.TZ))   # oyning 1-si, dushanba
+    bot = FakeBot()
+    asyncio.run(job(bot))
+    text = next(t for c, t in bot.sent if c == GROUP)
+    assert f'Nazorat uchun:</b> <a href="tg://user?id={BOSS}">Boshliq</a>' in text

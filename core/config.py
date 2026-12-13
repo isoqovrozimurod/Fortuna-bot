@@ -43,7 +43,7 @@ class Settings:
     # Qo'shimcha adminlar (ixtiyoriy, vergul bilan): ADMINS=111,222
     extra_admins: frozenset[int] = field(default_factory=lambda: _ids("ADMINS"))
     job_id: int = _int("JOB_ID")                # Scoring huquqi bor xodim
-    kassa_boss_id: int = _int("BOSS_ID") or _int("KASSA_BOSS_ID")  # Kassa hisobotini faqat ko'radi
+    kassa_boss_id: int = _int("BOSS_ID") or _int("KASSA_BOSS_ID")  # Boshliq: kuzatadi, reklama rejasi yo'q
     group_id: int = _int("GROUP_ID")            # Reklama nazorati guruhi
 
     # ── Media ombori (yopiq Telegram kanal) ──────────────────────────────

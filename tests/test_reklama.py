@@ -1,0 +1,122 @@
+"""Reklama nazorati va telefon so'rash sinovlari (tarmoqsiz)."""
+import asyncio
+import os
+import sys
+from dataclasses import replace
+from types import SimpleNamespace as NS
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+os.environ.update(BOSS_ID="", SUPABASE_SERVICE_KEY="")      # haqiqiy .env testlarga aralashmasin
+
+from handlers import broadcast, reklama  # noqa: E402
+
+BOSS, GROUP, ADMIN = 900, -100, 1
+
+
+def staff(uid, name, phone="+998"):
+    return {"id": uid, "first_name": name, "last_name": "", "phone": phone, "birthday": None, "status": "Faol"}
+
+
+class FakeBot:
+    def __init__(self, broken=()):
+        self.sent, self.broken = [], broken
+
+    async def send_message(self, chat_id, text, **_):
+        if chat_id in self.broken:
+            raise RuntimeError("chat not found")
+        self.sent.append((chat_id, text))
+
+
+@pytest.fixture
+def ads(monkeypatch):
+    people = [staff(BOSS, "Boshliq"), staff(2, "Aziz"), staff(3, "Bobur"), staff(4, "Vali", phone="")]
+
+    totals = {2: 3, 3: 1}
+
+    async def rpc(fn, args):
+        return [{"staff_id": k, "total": v} for k, v in totals.items()]
+
+    async def active():
+        return people
+    monkeypatch.setattr(reklama, "settings", replace(reklama.settings, kassa_boss_id=BOSS, group_id=GROUP, admin_id=ADMIN))
+    monkeypatch.setattr(reklama.db, "rpc", rpc)
+    monkeypatch.setattr(reklama, "active_staff", active)
+    return totals
+
+
+def test_schedule():
+    at = [(f.__name__, c["hour"], c["minute"]) for f, c in reklama.JOBS]
+    assert [x for x in at if x[0] == "check_screenshots"] == [("check_screenshots", 10, 0), ("check_screenshots", 16, 0)]
+    assert ("day_report", 18, 10) in at and not [x for x in at if x[1] == 12]
+
+
+def test_boss_has_no_plan(ads):
+    assert [r["id"] for r in asyncio.run(reklama.today_rows())] == [2, 3, 4]
+
+
+def test_boss_counted_if_he_posts(ads):
+    """Boshliq tashlasa — alohida qatorda ko'rinadi, foiz va "bajarmadi"ga ta'sir qilmaydi."""
+    ads[BOSS] = 1
+    bot = FakeBot()
+    asyncio.run(reklama.day_report(bot))
+    text = bot.sent[0][1]
+    assert "Xodimlar: 3" in text and "rejadan tashqari" in text
+    assert text.index("Umuman") < text.index("Boshliq")
+    assert "Boshliq" in asyncio.run(reklama.period_text("stat_daily"))
+
+
+def test_boss_screenshot_reply(ads, monkeypatch):
+    replies = []
+
+    async def rpc(fn, args):
+        assert args["p_staff"] == BOSS
+        return 1
+
+    async def register(*a, **k):
+        return False
+
+    async def reply(text, **_):
+        replies.append(text)
+    monkeypatch.setattr(reklama.db, "rpc", rpc)
+    monkeypatch.setattr(reklama, "register", register)
+    msg = NS(from_user=NS(id=BOSS, is_bot=False, full_name="Boshliq"), photo=[NS(file_unique_id="x")],
+             chat=NS(id=GROUP), message_id=5, reply=reply)
+    asyncio.run(reklama.on_screenshot(msg, None))
+    assert len(replies) == 1 and "Qabul qilindi" in replies[0] and "kerak" not in replies[0]
+
+
+def test_day_report_to_group_and_admin(ads):
+    bot = FakeBot()
+    asyncio.run(reklama.day_report(bot))
+    (g, gt), (a, at) = bot.sent
+    assert (g, a) == (GROUP, ADMIN)
+    for text in (gt, at):
+        assert text.index("Aziz") < text.index("Chala") < text.index("Bobur") < text.index("Umuman") < text.index("Vali")
+        assert "Boshliq" not in text
+    assert "Tanbeh" in gt and any(p in gt for p in reklama.PRAISE)
+    assert "Telefon raqami" in at and "Telefon raqami" not in gt
+
+
+def test_admin_gets_report_when_group_fails(ads):
+    bot = FakeBot(broken=(GROUP,))
+    asyncio.run(reklama.day_report(bot))
+    assert [c for c, _ in bot.sent] == [ADMIN]
+
+
+def test_phone_targets_skip_recently_asked(monkeypatch):
+    async def kv(key, default=None):
+        return {"10": int(broadcast.time.time()) - 60, "11": 5}        # 10 — hozirgina, 11 — ancha oldin
+
+    async def rows(*a, **k):
+        return [{"id": 10}, {"id": 11}, {"id": 12}]
+
+    async def active():
+        return [10, 11, 13]                                            # 13 da raqam bor, 12 bloklagan
+    monkeypatch.setattr(broadcast, "kv_get", kv)
+    monkeypatch.setattr(broadcast.db, "select_all", rows)
+    monkeypatch.setattr(broadcast.users, "active_ids", active)
+    ids, asked = asyncio.run(broadcast.phone_targets())
+    assert ids == [11] and list(asked) == ["10"]

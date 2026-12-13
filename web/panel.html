@@ -177,12 +177,12 @@ async function Ads(){
       const bd=r.birthday?r.birthday.slice(5):"";
       let tds=INFO.map(([k,,kind],i)=>{const v=val(r,"i",k),dirty=P.staff[r.id]&&k in P.staff[r.id];
         const txt=k==="joined_at"?dtm(v):k==="birthday"?dmy(v):k==="username"&&v?"@"+v:v;
-        return `<td class="${i<4?"fz":""} ${kind!=="ro"?"ed":""} ${dirty?"dirty":""} ${k==="tr"?"num":""}" data-k="i" data-f="${k}" data-s="${r.id}">${k==="status"&&v!=="Faol"?'<span class="tag">'+esc(v)+'</span>':esc(txt??"")}</td>`;}).join("");
+        return `<td class="${i<4?"fz":""} ${kind!=="ro"?"ed":""} ${dirty?"dirty":""} ${k==="tr"?"num":""}" data-k="i" data-f="${k}" data-s="${r.id}">${k==="status"&&!r.plan?esc(v)+' <span class="tag">Boshliq</span>':k==="status"&&v!=="Faol"?'<span class="tag">'+esc(v)+'</span>':esc(txt??"")}</td>`;}).join("");
       tds+=cols.map((c,ci)=>{
         if(c[0]==="t"){const t=d.days.reduce((s,x)=>s+Number(val(r,"d",x)),0);sums[ci]+=t;return `<td class="num"><b>${fmtN(t)}</b></td>`;}
         const v=Number(val(r,c[0],c[1])),dirty=(r.id+"|"+c[1]) in (c[0]==="d"?P.days:P.months);sums[ci]+=v;
         if(c[0]==="d"){const g=bd===c[1].slice(5)?d.bday_target:d.target;
-          return `<td class="d ed ${v>=g?"c-ok":v>0?"c-mid":r.status==="Faol"?"c-bad":""} ${dirty?"dirty":""}" data-k="d" data-f="${c[1]}" data-s="${r.id}">${v?fmtN(v):""}</td>`;}
+          return `<td class="d ed ${v>=g?"c-ok":v>0?"c-mid":r.status==="Faol"&&r.plan?"c-bad":""} ${dirty?"dirty":""}" data-k="d" data-f="${c[1]}" data-s="${r.id}">${v?fmtN(v):""}</td>`;}
         const lock=r.locked.includes(c[1]);
         return `<td class="num ${lock?"":"ed"} ${dirty?"dirty":""}" data-k="m" data-f="${c[1]}" data-s="${r.id}" ${lock?'title="Kunlar orqali tahrirlanadi"':""}>${v?fmtN(v):""}</td>`;}).join("");
       return `<tr>${tds}</tr>`;}).join("");

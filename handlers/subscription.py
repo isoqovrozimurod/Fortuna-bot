@@ -93,6 +93,7 @@ class SubscriptionMiddleware(BaseMiddleware):
         await users.touch(user)               # keshlangan: o'zgarmagan bo'lsa bazaga yozmaydi
         text = (event.text or "") if isinstance(event, Message) else ""
         if (is_admin(user.id) or text.startswith("/start")
+                or (isinstance(event, Message) and event.contact)      # ulashilgan raqam yo'qolmasin
                 or getattr(event, "data", None) == "check_sub"
                 or _ok_until.get(user.id, 0) > time.monotonic()):
             return await handler(event, data)

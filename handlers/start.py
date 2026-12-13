@@ -18,6 +18,7 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton as Btn, InlineKey
 
 from core import content, media, referral, users
 from core.auth import is_admin
+from core.db import DBError, db
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -125,7 +126,10 @@ async def on_contact(msg: Message, bot: Bot):
         return await msg.answer("⚠️ Bu boshqa odamning kontakti. Iltimos, <b>faqat o'zingizning</b> "
                                 "raqamingizni yuboring.", reply_markup=PHONE_KB)
     async with _locks.setdefault(user.id, asyncio.Lock()):
-        await users.touch(user, phone=contact.phone_number or "")
+        phone = "+" + (contact.phone_number or "").lstrip("+")
+        await users.touch(user, phone=phone)
+        with contextlib.suppress(DBError):      # xodim bo'lsa — xodimlar ro'yxatidagi bo'sh raqam ham to'ladi
+            await db.update("staff", {"phone": phone}, id=f"eq.{user.id}", **{"or": "(phone.is.null,phone.eq.)"})
         users.mark_phone(user.id)
         _last_prompt.pop(user.id, None)
     await msg.answer("✅ <b>Raqamingiz tasdiqlandi!</b>", reply_markup=ReplyKeyboardRemove())

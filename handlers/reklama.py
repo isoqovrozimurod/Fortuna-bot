@@ -84,6 +84,11 @@ def is_birthday(s: dict, day: date | None = None) -> bool:
     return bool(bd) and bd[5:10] == d.strftime("%m-%d")
 
 
+def has_plan(uid: int) -> bool:
+    """Boshliq (BOSS_ID) uchun reja majburiy emas: "bajarmadi" yozilmaydi. Screenshot tashlasa — hisoblanadi."""
+    return uid != settings.kassa_boss_id
+
+
 def target(s: dict) -> int:
     return BIRTHDAY_TARGET if is_birthday(s) else DAILY_TARGET
 
@@ -151,6 +156,10 @@ async def on_screenshot(msg: Message, bot: Bot):
         with contextlib.suppress(Exception):
             await msg.reply("⚠️ <b>Bu rasmni bugun allaqachon yuborgansiz!</b>\nYangi reklama screenshotini yuboring.")
         return
+    if not has_plan(u.id):
+        with contextlib.suppress(Exception):
+            await msg.reply(f"📸 <b>{html.escape(u.full_name)}</b>\n✅ Qabul qilindi. Bugun: <b>{count}</b> ta")
+        return
     rows = await db.select("staff", select="birthday", id=f"eq.{u.id}")
     goal = target(rows[0]) if rows else DAILY_TARGET
     text = f"{'📸' if count == 1 else '✅' if count >= goal else '🔥'} <b>{html.escape(u.full_name)}</b>\n" \
@@ -215,7 +224,7 @@ async def sheet_grid(month: str | None = None) -> dict:
         rows.append({"tr": i, "id": sid, "username": s.get("username") or "", "first_name": s.get("first_name") or "",
                      "last_name": s.get("last_name") or "", "phone": s.get("phone") or "",
                      "joined_at": s.get("joined_at"), "status": s["status"], "birthday": s.get("birthday"),
-                     "months": totals_, "days": {d: v for d, v in days_of.get(sid, {}).items() if d[:7] == month},
+                     "plan": has_plan(sid), "months": totals_, "days": {d: v for d, v in days_of.get(sid, {}).items() if d[:7] == month},
                      "locked": sorted(m for (x, m) in by_month if x == sid)})
     return {"month": month, "months": months, "labels": {m: month_label(m) for m in months},
             "days": days, "rows": rows, "target": DAILY_TARGET, "bday_target": BIRTHDAY_TARGET}
@@ -234,16 +243,32 @@ async def set_month_total(staff_id: int, month: str, total: int) -> None:
 
 # ── Statistika ────────────────────────────────────────────────────────────
 async def totals(d_from: date, d_to: date) -> list[dict]:
-    """Faol xodimlar va ularning [d_from, d_to] dagi jami screenshotlari, kamayish tartibida."""
+    """Faol xodimlar va ularning [d_from, d_to] dagi jami screenshotlari, kamayish tartibida.
+    Boshliq faqat screenshot tashlagan bo'lsa chiqadi (plan=False)."""
     rows = await db.rpc("ad_totals", {"p_from": d_from.isoformat(), "p_to": d_to.isoformat()}) or []
     by_id = {r["staff_id"]: int(r["total"]) for r in rows}
-    out = [{"id": s["id"], "name": name_of(s), "total": by_id.get(s["id"], 0), "s": s} for s in await active_staff()]
+    out = [{"id": s["id"], "name": name_of(s), "total": by_id.get(s["id"], 0), "s": s, "plan": has_plan(s["id"])}
+           for s in await active_staff() if has_plan(s["id"]) or by_id.get(s["id"])]
     return sorted(out, key=lambda x: -x["total"])
 
 
 async def today_rows() -> list[dict]:
+    """Bugungi holat — faqat rejasi bor xodimlar."""
     today = now().date()
-    return [{**r, "count": r["total"], "goal": target(r["s"])} for r in await totals(today, today)]
+    return [{**r, "count": r["total"], "goal": target(r["s"])} for r in await totals(today, today) if r["plan"]]
+
+
+async def boss_note() -> str:
+    """Boshliq bugun screenshot tashlagan bo'lsa — alohida qator (rejaga ta'sir qilmaydi)."""
+    today = now().date()
+    return "".join(f"\n\n👔 {mention(r['id'], r['name'])} — <b>{r['total']}</b> ta (rejadan tashqari)"
+                   for r in await totals(today, today) if not r["plan"])
+
+
+def score(u: dict, ideal: int) -> str:
+    if not u["plan"]:
+        return f"👔 <b>{u['total']}</b> ta (rejadan tashqari)"
+    return f"{bar(u['total'], ideal)} <b>{u['total']}/{ideal}</b> ({int(u['total'] / ideal * 100) if ideal else 0}%)"
 
 
 def stat_text(stats: list[dict], label: str, d_from: date, d_to: date) -> str:
@@ -252,14 +277,13 @@ def stat_text(stats: list[dict], label: str, d_from: date, d_to: date) -> str:
     days = (d_to - d_from).days + 1
     ideal = days * DAILY_TARGET
     total = sum(u["total"] for u in stats)
-    pct = int(total / (ideal * len(stats)) * 100) if ideal else 0
+    plan = [u for u in stats if u["plan"]]
+    pct = int(sum(u["total"] for u in plan) / (ideal * len(plan)) * 100) if ideal and plan else 0
     lines = [f"📊 <b>{label} statistika</b>", f"📅 {d_from:%d.%m.%Y} — {d_to:%d.%m.%Y}",
              f"👥 {len(stats)} xodim | 📸 Jami: {total} ta", f"{bar(pct, 100)} {pct}%", "➖" * 10]
     medals = ["🥇", "🥈", "🥉"]
     for i, u in enumerate(stats):
-        p = int(u["total"] / ideal * 100) if ideal else 0
-        lines.append(f"\n{medals[i] if i < 3 else f'{i + 1}.'} {mention(u['id'], u['name'])}\n"
-                     f"   {bar(u['total'], ideal)} <b>{u['total']}/{ideal}</b> ({p}%)")
+        lines.append(f"\n{medals[i] if i < 3 else f'{i + 1}.'} {mention(u['id'], u['name'])}\n   {score(u, ideal)}")
     return "\n".join(lines)
 
 
@@ -286,11 +310,10 @@ async def rating_text(d_from: date, d_to: date, title: str = "🏆 <b>REYTING</b
     lines = [title, f"📅 {d_from:%d.%m.%Y} — {d_to:%d.%m.%Y}",
              f"👥 {len(stats)} xodim | 📸 Jami: {sum(u['total'] for u in stats)} ta", "➖" * 10, "\n<b>🌟 TOP-3:</b>"]
     for i, u in enumerate(stats):
-        p = int(u["total"] / ideal * 100) if ideal else 0
         head = f"{medals[i]} {'⭐' * (3 - i)}" if i < 3 else f"{i + 1}."
         if i == 3:
             lines.append("➖" * 10)
-        lines.append(f"\n{head} {mention(u['id'], u['name'])}\n   {bar(u['total'], ideal)} <b>{u['total']}/{ideal}</b> ({p}%)")
+        lines.append(f"\n{head} {mention(u['id'], u['name'])}\n   {score(u, ideal)}")
     return "\n".join(lines)
 
 
@@ -346,7 +369,7 @@ async def check_screenshots(bot: Bot) -> None:
         lines += [f"{mention(r['id'], r['name'])}{' 🎂' if r['goal'] == BIRTHDAY_TARGET else ''}\n"
                   f"   {bar(r['count'], r['goal'])} <b>{r['count']}/{r['goal']}</b>" for r in done]
     if debt:
-        lines.append("\n❌ <b>Bajarmadi:</b>")
+        lines.append("\n❌ <b>Hali bajarmadi:</b>")
         lines += [f"{i}. {row_line(r)} — {debt_note(r)}" for i, r in enumerate(debt, 1)]
         lines += ["\n" + "➖" * 10, "❗ <b>Reklama tarqatib screenshot yuborsin!</b>", f"📌 {CHANNEL_LINK}"]
     with contextlib.suppress(TelegramForbiddenError):
@@ -354,20 +377,6 @@ async def check_screenshots(bot: Bot) -> None:
     with contextlib.suppress(Exception):
         await bot.send_message(settings.admin_id, f"📊 <b>{now():%H:%M}</b>\n{bar(pct, 100)} {pct}%\n"
                                                   f"✅ {len(done)}  ❌ {len(debt)} / {len(rows)}")
-
-
-async def check_midday(bot: Bot) -> None:
-    if not settings.group_id:
-        return
-    debt = [r for r in await today_rows() if r["count"] < r["goal"]]
-    if not debt:
-        return
-    lines = ["⏰ <b>12:00 — Tushlik nazorati</b>", f"📅 {now():%d.%m.%Y}\n",
-             f"❌ Hali rejani bajarmaganlar: <b>{len(debt)}</b> ta\n"]
-    lines += [f"{i}. {row_line(r)}" + ("" if r["count"] else " — hali boshlamadi") for i, r in enumerate(debt, 1)]
-    lines += ["\n" + "➖" * 10, "⚡ <b>Kunning yarmi o'tdi!</b>", f"📌 {CHANNEL_LINK}"]
-    with contextlib.suppress(TelegramForbiddenError):
-        await send_long(bot, settings.group_id, "\n".join(lines))
 
 
 async def birthday_greetings(bot: Bot) -> None:
@@ -382,14 +391,55 @@ async def birthday_greetings(bot: Bot) -> None:
             await bot.send_message(settings.group_id,
                                    f"🎂 <b>TUG'ILGAN KUN MUBORAK!</b>\n\n🎉 {mention(s['id'], name_of(s))}"
                                    f"{f' — <b>{age}</b> yosh!' if age else '!'}\n\nJamoamiz nomidan sizni chin qalbdan "
-                                   "tabriklaymiz! Sog'lik, baxt va katta yutuqlar tilaymiz. 🌟\n\n"
-                                   f"{'➖' * 10}\n📸 Bugungi reja: <b>{BIRTHDAY_TARGET} ta</b> screenshot")
+                                   "tabriklaymiz! Sog'lik, baxt va katta yutuqlar tilaymiz. 🌟"
+                                   + (f"\n\n{'➖' * 10}\n📸 Bugungi reja: <b>{BIRTHDAY_TARGET} ta</b> screenshot"
+                                      if has_plan(s["id"]) else ""))
         await asyncio.sleep(0.5)
 
 
-async def daily_stats(bot: Bot) -> None:
-    with contextlib.suppress(TelegramForbiddenError):
-        await send_long(bot, settings.group_id, await period_text("stat_daily"))
+PRAISE = ["Barakalla! Mas'uliyat va intizom uchun rahmat. 👏", "Ajoyib natija! Jamoa sizlar bilan faxrlanadi. 🌟",
+          "Zo'r ish! Ertaga ham shu sur'atda davom eting. 💪"]
+REPRIMAND = ["Tanbeh: kunlik reja — majburiyat. Ertaga reja to'liq bajarilishi shart!",
+             "Tanbeh: bugungi vazifa bajarilmadi. Ertaga bunday holat takrorlanmasin!",
+             "Tanbeh: jamoa ishlayapti, siz esa ortda qoldingiz. Ertaga rejani to'liq yoping!"]
+
+
+def day_text(rows: list[dict]) -> str:
+    """Kun yakuni: kim qancha yuborgan, kim chala bajargan, kim umuman yubormagan."""
+    done = [r for r in rows if r["count"] >= r["goal"]]
+    part = [r for r in rows if 0 < r["count"] < r["goal"]]
+    none = [r for r in rows if not r["count"]]
+    pct = int(len(done) / len(rows) * 100)
+    lines = [f"🏁 <b>KUN YAKUNI — {now():%d.%m.%Y}</b>\n", f"{bar(pct, 100)} <b>{pct}%</b>",
+             f"👥 Xodimlar: {len(rows)}  |  📸 Jami: {sum(r['count'] for r in rows)} ta",
+             f"✅ {len(done)}  ⚠️ {len(part)}  🚫 {len(none)}"]
+    for title, group in (("🏆 <b>Rejani bajarganlar:</b>", done), ("⚠️ <b>Chala bajarganlar:</b>", part),
+                         ("🚫 <b>Umuman yubormaganlar:</b>", none)):
+        if group:
+            lines.append(f"\n{title}")
+            lines += [f"{i}. {mention(r['id'], r['name'])}{' 🎂' if r['goal'] == BIRTHDAY_TARGET else ''} — "
+                      f"<b>{r['count']}/{r['goal']}</b>" for i, r in enumerate(group, 1)]
+    return "\n".join(lines)
+
+
+async def day_report(bot: Bot) -> None:
+    """18:10 — guruhga (taqdirlash va tanbeh bilan) hamda bosh admin shaxsiy chatiga."""
+    if not settings.group_id or not (rows := await today_rows()):
+        return
+    text = day_text(rows) + await boss_note()
+    group = text + "\n\n" + "➖" * 10
+    if any(r["count"] >= r["goal"] for r in rows):
+        group += f"\n🏆 <i>{random.choice(PRAISE)}</i>"
+    if any(r["count"] < r["goal"] for r in rows):
+        group += f"\n❗ <b>{random.choice(REPRIMAND)}</b>\n📌 {CHANNEL_LINK}"
+    if no_phone := [r for r in rows if not (r["s"].get("phone") or "").strip()]:
+        text += "\n\n📱 <b>Telefon raqami kiritilmagan xodimlar:</b>\n" + \
+                ", ".join(mention(r["id"], r["name"]) for r in no_phone)
+    for chat, body in ((settings.group_id, group), (settings.admin_id, text)):
+        try:                                    # biriga yuborilmasa ham ikkinchisiga boradi
+            await send_long(bot, chat, body)
+        except Exception as e:  # noqa: BLE001
+            logger.error("Kun yakuni yuborilmadi (%s): %s", chat, e)
 
 
 async def weekly_stats(bot: Bot) -> None:
@@ -414,10 +464,9 @@ JOBS = [
     (birthday_greetings, {"hour": 9, "minute": 0}),
     (monthly_rating, {"hour": 9, "minute": 5}),
     (weekly_stats, {"day_of_week": "mon", "hour": 9, "minute": 10}),
-    (check_screenshots, {"hour": 9, "minute": 30}),
-    (check_midday, {"hour": 12, "minute": 0}),
-    (check_screenshots, {"hour": 15, "minute": 0}),
-    (daily_stats, {"hour": 18, "minute": 0}),
+    (check_screenshots, {"hour": 10, "minute": 0}),
+    (check_screenshots, {"hour": 16, "minute": 0}),
+    (day_report, {"hour": 18, "minute": 10}),
 ]
 
 
@@ -494,8 +543,8 @@ async def cmd_help(msg: Message):
         f"• Har kuni kamida {DAILY_TARGET} ta, 🎂 tug'ilgan kunda {BIRTHDAY_TARGET} ta\n\n<b>Admin:</b>\n"
         "/start_register — ro'yxatdan o'tish tugmasi (guruhda)\n/reklama_tekshir — hozirgi holat\n"
         "/reklama_stat — statistika\n/reklama_reyting — oylik reyting\n/reklama_users — bugungi holat\n"
-        "/sync_subadmin — xodim ma'lumotlarini to'ldirish\n\n<b>Avtomatik:</b>\n🎂 09:00 tabrik · ⏰ 09:30, 15:00 nazorat\n"
-        "🕛 12:00 tushlik nazorati · 📊 18:00 kunlik statistika\n📆 Dushanba — haftalik · 🗓 Oyning 1-si — oylik reyting")
+        "/sync_subadmin — xodim ma'lumotlarini to'ldirish\n\n<b>Avtomatik:</b>\n🎂 09:00 tabrik · ⏰ 10:00, 16:00 ogohlantirish\n"
+        "🏁 18:10 kun yakuni (guruh va bosh adminga)\n📆 Dushanba — haftalik · 🗓 Oyning 1-si — oylik reyting")
     if in_group(msg):
         with contextlib.suppress(Exception):
             await msg.delete()

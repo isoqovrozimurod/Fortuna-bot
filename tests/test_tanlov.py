@@ -31,7 +31,7 @@ class FakeDB:
     KEYS = {"contest_rounds": [("week", "test")], "contest_extensions": [("round_id", "staff_id")],
             "contest_entries": [("round_id", "staff_id"), ("file_uid",)]}
     NAMES = {("round_id", "staff_id"): "contest_one_per_week", ("file_uid",): "contest_file_once"}
-    DEFAULTS = {"contest_rounds": dict(status="qabul", overdue=False, remind_key=None, ads=None, prize_1=None,
+    DEFAULTS = {"contest_rounds": dict(status="qabul", overdue=False, remind_key=None, nudge_key=None, ads=None, prize_1=None,
                                        prize_2=None, boss_at=None, admin_at=None),
                 "contest_entries": dict(group_msg=None, score=None, scored_at=None)}
 
@@ -135,7 +135,7 @@ class World:
             return [{"id": k, "name": PEOPLE[k], "total": v} for k, v in self.shots.items()]
 
         async def text(key):
-            return {"tanlov_1": "80000", "tanlov_2": "20000"}.get(key, "SHARTLAR")
+            return {"tanlov_1": "60000", "tanlov_2": "40000"}.get(key, "SHARTLAR")
         for k, v in {"kv_get": get_cfg, "kv_set": set_cfg, "staff_ids": ids, "active_staff": active, "totals": totals}.items():
             mp.setattr(tanlov, k, v)
         mp.setattr(tanlov.content, "get", text)
@@ -269,7 +269,7 @@ def test_full_week(w):
         assert "4/10 ball" in to(log, ADMIN)
         assert not to(log, VALI)
         assert "so'm" not in to(log, CHAT) and to(log, CHAT).count("🥇") == 2 and "🥉" in to(log, CHAT)
-        assert "40 000 so'mdan" in to(log, BOSS) and "10 000 so'mdan" in to(log, BOSS)
+        assert "30 000 so'mdan" in to(log, BOSS) and "20 000 so'mdan" in to(log, BOSS)
         assert "t.me/c/1234567890/" in to(log, CHAT)
 
         assert not await w.tick(11, 9, 35)
@@ -281,7 +281,12 @@ def test_full_week(w):
         r = w.round()["id"]
         await w.press(BOSS, f"tn:p:{r}")
         assert "Ikkita son" in to(await w.say(BOSS, "ko'p"), BOSS)
-        assert "50 000" in to(await w.say(BOSS, "100000 0"), BOSS)
+        log = list(await w.say(BOSS, "100000 0"))
+        assert "50 000" in to(log, BOSS) and "Boshliq summani" in to(log, ADMIN)
+        await w.press(ADMIN, f"tn:p:{r}")                                         # bosh admin ham o'zgartira oladi
+        log = list(await w.say(ADMIN, "70000 10000"))
+        assert "35 000" in to(log, ADMIN) and "Bosh admin summani" in to(log, BOSS) and not to(log, CHAT)
+        assert "Ruxsat yo'q" in alert(await w.press(AZIZ, f"tn:p:{r}"))
         assert "siz uchun emas" in alert(await w.press(ADMIN, f"tn:a:{r}"))
         log = await w.press(BOSS, f"tn:a:{r}")
         assert "haqiqatan taqdirlandimi" in to(log, ADMIN)
@@ -294,6 +299,7 @@ def test_full_week(w):
         await w.press(BOSS, f"tn:a:{r}")
         assert "yakunlandi" in to(await w.press(ADMIN, f"tn:c:{r}"), BOSS)
         assert w.round()["status"] == "yopiq" and not await w.tick(12, 17)
+        assert (w.round()["prize_1"], w.round()["prize_2"]) == (70000, 10000)
     run(go())
 
 
@@ -400,4 +406,83 @@ def test_views(w):
         ask = await w.press(BOSS, f"tn:s:{w.entry(AZIZ)}:10")
         assert f"tn:S:{w.entry(AZIZ)}:10" in str(ask) and not w.db.t["contest_entries"][0]["score"]
         assert tanlov.until_options(w.at)[0] - w.at > timedelta(minutes=30)
+    run(go())
+
+
+def test_daily_nudge(w):
+    """Yubormaganlarga har kuni 11:00 va 17:30; yuborganga va boshliqqa — yo'q."""
+    async def go():
+        log = await w.tick(4, 11)
+        assert all("Yangi tanlov haftasi" in to(log, u) for u in (ADMIN, AZIZ, BOBUR, VALI)) and not to(log, BOSS)
+        assert not await w.tick(4, 11, 5)
+        await w.submit(AZIZ)
+        w.session.blocked.add(VALI)
+        log = await w.tick(4, 17, 30)
+        assert "hali ish yubormadingiz" in to(log, BOBUR) and "3 kun qoldi" in to(log, BOBUR) and not to(log, AZIZ)
+        assert "SHARTLAR" in to(await w.press(BOBUR, "tn:join"), BOBUR)
+        assert to(await w.tick(7, 17, 30), BOBUR).count("14 soat") == 1
+        await w.tick(8, 8)
+        log = await w.tick(8, 11)                                                 # yangi hafta: yana hammaga
+        assert "15.01 soat 08:00" in to(log, AZIZ) and "yetib bormadi" in to(log, ADMIN) and "Vali" in to(log, ADMIN)
+        assert to(await w.tick(9, 11), AZIZ) and to(await w.tick(10, 17, 30), AZIZ)        # shanba, yakshanba
+    run(go())
+
+
+def test_winners_history(w):
+    async def go():
+        assert "hafta yo'q" in to(await w.say(BOSS, "/goliblar"), BOSS)
+        assert not await w.say(AZIZ, "/goliblar")
+        for i in range(6):                                                        # olti hafta: g'olib navbat bilan
+            monday = datetime(2027, 1, 4, 12, tzinfo=tanlov.TZ) + timedelta(days=7 * i)
+            w.at = monday
+            win, lose = (AZIZ, BOBUR) if i % 2 else (BOBUR, AZIZ)
+            await w.submit(win, file=f"w{i}", kind="video")
+            await w.submit(lose, file=f"l{i}")
+            e = {x["staff_id"]: x["id"] for x in w.db.t["contest_entries"][-2:]}
+            await w.score(e[win], 10)
+            await w.score(e[lose], 5)
+            w.at = monday + timedelta(days=4, hours=-4)
+            await w.tick()
+            w.at = monday + timedelta(days=7, hours=-2)
+            await w.tick()
+        for viewer in (BOSS, ADMIN):
+            log = await w.say(viewer, "/goliblar")
+            text = to(log, viewer)
+            assert text.count("10 ball") == 5 and "5 ball" not in text and "05.02 – 12.02.2027" in text
+            assert "9 ta</b> reklama" in text and "60 000 + 40 000" in text and "t.me/c/" in text
+        btn = [b for row in log[0][1].reply_markup.inline_keyboard for b in row]
+        assert len([b for b in btn if b.callback_data.startswith("tn:v:")]) == 5
+        assert any(n == "SendVideo" for n, _ in await w.press(BOSS, btn[0].callback_data))
+        w.cfg["mode"] = tanlov.OFF                                                # o'chiq bo'lsa ham ko'rinadi
+        log = await w.press(BOSS, "tn:h:1")
+        assert "01.01 – 08.01.2027" in to(log, BOSS) and "Bobur" in to(log, BOSS)
+        assert "Ruxsat yo'q" in alert(await w.press(AZIZ, "tn:h:0"))
+        assert "Ruxsat yo'q" in alert(await w.score(1, 5))                         # baholash esa yopiq
+    run(go())
+
+
+def test_money_never_leaves_private_chats(w):
+    """Butun hafta davomida summa faqat boshliq va bosh admin shaxsiy chatiga boradi."""
+    async def go():
+        leaks = []
+        original = w.session.make_request
+
+        async def spy(bot, method, timeout=None):
+            text = f"{getattr(method, 'text', '')}{getattr(method, 'caption', '')}"
+            if ("so'm" in text or "💰" in text) and getattr(method, "chat_id", None) not in (ADMIN, BOSS):
+                leaks.append(method)
+            return await original(bot, method, timeout)
+        w.session.make_request = spy
+        await w.tick(4, 11)
+        for u in (AZIZ, BOBUR, VALI):
+            await w.submit(u)
+            await w.score(w.entry(u), 6)
+        await w.tick(8, 8)
+        await w.tick(11, 9, 30)
+        r = w.round()["id"]
+        await w.press(BOSS, f"tn:p:{r}")
+        await w.say(BOSS, "5000 5000")
+        await w.press(BOSS, f"tn:a:{r}")
+        await w.press(ADMIN, f"tn:c:{r}")
+        assert w.round()["status"] == "yopiq" and not leaks
     run(go())

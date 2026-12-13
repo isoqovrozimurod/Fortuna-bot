@@ -9,8 +9,10 @@ Hafta (contest_rounds.status):
   natija    dushanba 09:30 (hammasi baholangan bo'lsa): shaxsiy ballar, g'oliblar, boshliqqa "taqdirlang" eslatmasi
   elon      boshliq "e'lon qilindi" bosdi → bosh admin tasdiqlaydi (yopiq) yoki ortga qaytaradi (natija)
 
+Ish yubormagan xodimga har kuni 11:00 va 17:30 da eslatma boradi (nudge).
+/goliblar — qaysi haftada kim, qaysi fayli bilan yutgani (boshliq va bosh admin; tanlov o'chiq bo'lsa ham).
 Guruhda faqat bosh admin va boshliq bo'ladi: hamma ballar o'sha yerda ochiq turadi.
-Summa faqat boshliq va bosh adminga ko'rinadi. Holat bazada — qayta ishga tushsa ham davom etadi.
+Summani faqat boshliq va bosh admin ko'radi va o'zgartiradi (shaxsiy chatda); u guruhga ham, kodga ham yozilmaydi. Holat bazada — qayta ishga tushsa ham davom etadi.
 Tanlovni /tanlov_guruh qaysi botda bosilgan bo'lsa, o'sha bot yuritadi (file_id botga bog'liq).
 """
 from __future__ import annotations
@@ -44,6 +46,8 @@ KINDS = {"photo": "🖼 Rasm", "video": "🎬 Video", "animation": "🎞 Animats
 SUBMIT_AT, ANNOUNCE_AT, JUDGE_AT = time(8, 0), time(9, 30), time(10, 0)
 WORK_SLOTS = (time(9, 30), time(12, 30), time(15, 30), time(17, 0))     # Du–Ju eslatmalar (har 3 soat)
 EARLY_SLOTS = {6: time(18, 0), 0: time(9, 0)}                           # baholash tugashidan oldin: Ya 18:00, Du 09:00
+NUDGE_SLOTS = (time(11, 0), time(17, 30))                               # ish yubormaganlarga, har kuni
+PAGE = 5                                                                # /goliblar: bir sahifada nechta hafta
 SLOT_WINDOW = timedelta(minutes=25)
 _lock = asyncio.Lock()
 
@@ -147,9 +151,9 @@ async def one(table: str, _id: int) -> dict | None:
     return next(iter(await db.select(table, id=f"eq.{int(_id)}")), None)
 
 
-async def entries(round_id: int) -> list[dict]:
-    """Hafta ishlari (kelgan tartibda), xodim ismi bilan."""
-    rows = await db.select("contest_entries", round_id=f"eq.{round_id}", order="id.asc")
+async def entries(*round_ids: int) -> list[dict]:
+    """Hafta(lar) ishlari (kelgan tartibda), xodim ismi bilan."""
+    rows = await db.select("contest_entries", round_id=f"in.({','.join(map(str, round_ids))})", order="id.asc")
     if rows:
         ids = ",".join(str(e["staff_id"]) for e in rows)
         names = {s["id"]: name_of(s) for s in await db.select("staff", select="id,first_name,last_name", id=f"in.({ids})")}
@@ -238,7 +242,7 @@ def winners_text(r: dict, rows: list[dict]) -> str:
 
 
 async def prizes(r: dict) -> tuple[int, int]:
-    """Boshliq belgilagan summa; belgilamagan bo'lsa — /tahrir dagi reja summasi."""
+    """Shu hafta uchun belgilangan summa; belgilanmagan bo'lsa — /tahrir dagi reja (bazada, kodda emas)."""
     out = []
     for n in (1, 2):
         v = r.get(f"prize_{n}")
@@ -254,7 +258,7 @@ async def prize_text(r: dict, rows: list[dict]) -> str:
         if len(people) > 1 and total:
             line += f" ({len(people)} g'olibga teng: {fmt(total // len(people))} so'mdan)"
         lines.append(line)
-    state = "reja, o'zgartirishingiz mumkin" if r.get("prize_1") is None else "boshliq belgilagan"
+    state = "reja, o'zgartirishingiz mumkin" if r.get("prize_1") is None else "belgilangan"
     return f"💰 <b>Mukofot</b> ({state}):\n" + "\n".join(lines) + "\n🔒 Xodimlarga summa aytilmaydi."
 
 
@@ -280,7 +284,17 @@ def file_of(m: Message | None) -> tuple[str, str, str] | None:
 
 @router.message(Command("tanlov", "tonlov"), F.chat.type == "private")
 async def cmd_contest(msg: Message, state: FSMContext):
-    uid, cfg = msg.from_user.id, await config()
+    await open_form(msg, msg.from_user.id, state)
+
+
+@router.callback_query(F.data == "tn:join")
+async def cb_join(call: CallbackQuery, state: FSMContext):
+    await call.answer()
+    await open_form(call.message, call.from_user.id, state)
+
+
+async def open_form(msg: Message, uid: int, state: FSMContext):
+    cfg = await config()
     if cfg["mode"] == OFF:
         if is_head_admin(uid):
             await msg.answer("🎯 Tanlov hozir o'chiq. Sozlash: /tanlov_sozlama")
@@ -385,13 +399,14 @@ def card_kb(cfg: dict, e: dict, rows: list[dict], judge: bool) -> InlineKeyboard
     nav = [Btn(text="◀️", callback_data=f"tn:v:{ids[i - 1]}"), Btn(text=f"{i + 1}/{len(ids)}", callback_data="tn:x0"),
            Btn(text="▶️", callback_data=f"tn:v:{ids[(i + 1) % len(ids)]}")] if len(ids) > 1 else []
     return kb(nums[:5], nums[5:], [Btn(text="🔗 Guruhda ko'rish", url=url)] if url else [], nav,
-              [Btn(text="📋 Ro'yxat va ballar", callback_data=f"tn:l:{e['round_id']}")])
+              [Btn(text="📋 Ro'yxat va ballar", callback_data=f"tn:l:{e['round_id']}"),
+               Btn(text="🏆 G'oliblar", callback_data="tn:h:0")])
 
 
-async def access(call: CallbackQuery) -> dict | None:
-    """Ballarni faqat boshliq va bosh admin ko'radi."""
+async def access(call: CallbackQuery, view: bool = False) -> dict | None:
+    """Ballarni faqat boshliq va bosh admin ko'radi. view — faqat ko'rish: tanlov o'chiq bo'lsa ham ochiq."""
     cfg = await config()
-    if here(cfg) and (is_judge(cfg, call.from_user.id) or is_head_admin(call.from_user.id)):
+    if (here(cfg) or (view and cfg["bot"] == runtime.bot_username)) and (is_judge(cfg, call.from_user.id) or is_head_admin(call.from_user.id)):
         return cfg
     await call.answer("⛔ Ruxsat yo'q yoki tanlov o'chiq", show_alert=True)
     return None
@@ -416,9 +431,52 @@ async def list_view(cfg: dict, r: dict, uid: int) -> tuple[str, InlineKeyboardMa
         if is_head_admin(uid) and r["status"] == "baholash" else []
     award = award_kb(r).inline_keyboard if is_judge(cfg, uid) and r["status"] == "natija" else []
     check = confirm_kb(r).inline_keyboard if is_head_admin(uid) and r["status"] == "elon" else []
+    if r["status"] in ("natija", "elon") and not award and not check:
+        check = [[prize_btn(r)]]
     nav = ([Btn(text="◀️ Oldingi hafta", callback_data=f"tn:l:{ids[i - 1]}")] if i else []) + \
           ([Btn(text="Keyingi hafta ▶️", callback_data=f"tn:l:{ids[i + 1]}")] if i + 1 < len(ids) else [])
-    return text, kb(act, late, *award, *check, nav)
+    return text, kb(act, late, *award, *check, nav, [Btn(text="🏆 G'oliblar tarixi", callback_data="tn:h:0")])
+
+
+async def history_view(cfg: dict, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    """Qaysi haftada kim va qaysi fayli bilan yutgan (yangisi tepada). Tugma — yutgan faylning o'zi."""
+    all_ = [r for r in reversed(await rounds(cfg, status="in.(natija,elon,yopiq)"))]
+    if not all_:
+        return "🏆 <b>G'OLIBLAR TARIXI</b>\n\nHali natijasi chiqqan hafta yo'q.", kb()
+    pages = -(-len(all_) // PAGE)
+    page = min(max(page, 0), pages - 1)
+    part = all_[page * PAGE:(page + 1) * PAGE]
+    works, lines, btns = await entries(*(r["id"] for r in part)), ["🏆 <b>G'OLIBLAR TARIXI</b>"], []
+    for r in part:
+        rows = [e for e in works if e["round_id"] == r["id"]]
+        best, ads, (p1, p2) = winners(rows), r.get("ads") or [], await prizes(r)
+        lines.append(f"\n{'➖' * 10}\n📅 <b>{period(r)}</b>" + ("" if r["status"] == "yopiq" else " · ⏳ hali taqdirlanmagan"))
+        for e in best:
+            url = link(cfg, e)
+            no = f'<a href="{url}">№{e["id"]}</a>' if url else f"№{e['id']}"
+            lines.append(f"🎨 {mention(e['staff_id'], e['name'])} — <b>{e['score']} ball</b> · {KINDS[e['kind']]} {no}")
+            btns.append([Btn(text=f"{KINDS[e['kind']].split()[0]} {period(r)[:13]} · {e['name']} ({e['score']})",
+                             callback_data=f"tn:v:{e['id']}")])
+        lines += [f"📣 {mention(a['id'], a['name'])} — <b>{a['total']} ta</b> reklama" for a in ads]
+        if best or ads:
+            lines.append(f"💰 {fmt(p1 if best else 0)} + {fmt(p2 if ads else 0)} so'm")
+        else:
+            lines.append("G'olib yo'q")
+    nav = [Btn(text="◀️ Yangiroq", callback_data=f"tn:h:{page - 1}")] if page else []
+    if page + 1 < pages:
+        nav.append(Btn(text="Oldingilari ▶️", callback_data=f"tn:h:{page + 1}"))
+    return "\n".join(lines) + "\n\n👇 Yutgan faylni ko'rish:" * bool(btns), kb(*btns, nav)
+
+
+@router.message(Command("goliblar"), F.chat.type == "private")
+async def cmd_history(msg: Message):
+    uid, cfg = msg.from_user.id, await config()
+    if not (uid == settings.kassa_boss_id or is_head_admin(uid)):
+        return
+    if cfg["bot"] and cfg["bot"] != runtime.bot_username:
+        return await msg.answer(f"🎯 Tanlov @{cfg['bot']} botida. O'sha yerda /goliblar yuboring.")
+    text, markup = await history_view(cfg, 0)
+    await msg.answer(text, reply_markup=markup, disable_web_page_preview=True)
 
 
 @router.message(Command("baholash"), F.chat.type == "private")
@@ -428,7 +486,7 @@ async def cmd_judge(msg: Message, state: FSMContext):
         return
     await state.clear()
     if not here(cfg):
-        return await msg.answer("🎯 Tanlov hozir o'chiq." if cfg["mode"] == OFF else f"🎯 Tanlov @{cfg['bot']} botida.")
+        return await msg.answer("🎯 Tanlov hozir o'chiq. O'tgan g'oliblar: /goliblar" if cfg["mode"] == OFF else f"🎯 Tanlov @{cfg['bot']} botida.")
     await ensure_round(cfg)
     all_ = await rounds(cfg)
     r = next((x for x in all_ if x["status"] != "yopiq"), all_[-1])      # eng eski yakunlanmagan hafta
@@ -441,18 +499,20 @@ async def cb_noop(call: CallbackQuery):
     await call.answer()
 
 
-@router.callback_query(F.data.regexp(r"^tn:[lv]:\d+$"))
+@router.callback_query(F.data.regexp(r"^tn:[lvh]:\d+$"))
 async def cb_view(call: CallbackQuery, bot: Bot):
     """Ro'yxat yoki bitta ish: eski xabar o'rniga yangisi (rasm ↔ matn tahrirlab bo'lmaydi)."""
-    if not (cfg := await access(call)):
+    if not (cfg := await access(call, view=True)):
         return
     _, what, _id = call.data.split(":")
     uid, e = call.from_user.id, None
-    row = await one("contest_rounds" if what == "l" else "contest_entries", int(_id))
-    if not row:
+    row = None if what == "h" else await one("contest_rounds" if what == "l" else "contest_entries", int(_id))
+    if not row and what != "h":
         return await call.answer("Topilmadi", show_alert=True)
     await call.answer()
-    if what == "l":
+    if what == "h":
+        text, markup = await history_view(cfg, int(_id))
+    elif what == "l":
         text, markup = await list_view(cfg, row, uid)
     else:
         r, rows = await one("contest_rounds", row["round_id"]), await entries(row["round_id"])
@@ -536,14 +596,17 @@ def due_slot(r: dict, at: datetime) -> str | None:
     return key if key and key != r.get("remind_key") else None
 
 
+def prize_btn(r: dict) -> Btn:
+    return Btn(text="💰 Summani o'zgartirish", callback_data=f"tn:p:{r['id']}")
+
+
 def award_kb(r: dict) -> InlineKeyboardMarkup:
-    return kb([Btn(text="✅ Natija e'lon qilindi", callback_data=f"tn:a:{r['id']}")],
-              [Btn(text="💰 Summani belgilash", callback_data=f"tn:p:{r['id']}")])
+    return kb([Btn(text="✅ Natija e'lon qilindi", callback_data=f"tn:a:{r['id']}")], [prize_btn(r)])
 
 
 def confirm_kb(r: dict) -> InlineKeyboardMarkup:
     return kb([Btn(text="✅ Ha, taqdirlandi — yakunlash", callback_data=f"tn:c:{r['id']}")],
-              [Btn(text="↩️ Yo'q, ortga qaytarish", callback_data=f"tn:b:{r['id']}")])
+              [Btn(text="↩️ Yo'q, ortga qaytarish", callback_data=f"tn:b:{r['id']}")], [prize_btn(r)])
 
 
 async def close_submissions(bot: Bot, cfg: dict, r: dict) -> None:
@@ -602,7 +665,8 @@ async def publish(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
     await ask_award(bot, cfg, r, rows, full)
     note = f"\n\n⚠️ Natija yetib bormadi: {', '.join(failed)}" if failed else ""
     await push(bot, cfg, settings.admin_id, f"{full}\n\n{await prize_text(r, rows)}{note}",
-               kb([Btn(text="👁 Ishlarni ko'rish", callback_data=f"tn:v:{ranked(rows)[0][1]['id']}")]) if rows else None)
+               kb([Btn(text="👁 Ishlarni ko'rish", callback_data=f"tn:v:{ranked(rows)[0][1]['id']}")] if rows else [],
+                  [prize_btn(r)]))
 
 
 async def ask_award(bot: Bot, cfg: dict, r: dict, rows: list[dict], head: str = "") -> None:
@@ -651,6 +715,38 @@ async def step(bot: Bot, cfg: dict, r: dict, force: bool) -> None:
             await ask_confirm(bot, cfg, r, rows)
 
 
+def left(until: datetime) -> str:
+    d = until - now()
+    return f"{d.days} kun" if d.days else f"{max(d.seconds // 3600, 1)} soat"
+
+
+async def nudge(bot: Bot, cfg: dict) -> None:
+    """Shu haftaga ish yubormagan xodimlarga kuniga ikki marta eslatma (muddati cho'zilganlarga ham)."""
+    at = now()
+    r = next((x for x in await rounds(cfg, status="eq.qabul") if ts(x["submit_until"]) > at), None)
+    key = slot_key(at, NUDGE_SLOTS)
+    if not r or not key or key == r["nudge_key"]:
+        return
+    await db.update("contest_rounds", {"nudge_key": key}, id=f"eq.{r['id']}")
+    failed = []
+    for s in await participants(cfg):
+        target, until, mine = await place_for(cfg, s["id"])
+        if not target or mine:
+            continue
+        head = "📣 <b>Yangi tanlov haftasi boshlandi!</b>" if not r["nudge_key"] and target["id"] == r["id"] else \
+            "⏰ <b>Siz bu haftalik tanlovga hali ish yubormadingiz!</b>"
+        ok = await push(bot, cfg, s["id"], f"{head}\n\n🎯 Har bir xodim tanlovda ishtirok etishi kerak: Telegram va Instagram "
+                        f"uchun bitta reklama rasmi yoki videosini tayyorlab yuboring.\n\n⏳ Muddat: <b>{until:%d.%m soat %H:%M}"
+                        f"</b> gacha ({left(until)} qoldi)\n🎁 G'oliblar rag'batlantiriladi.",
+                        kb([Btn(text="📤 Ishtirok etish", callback_data="tn:join")]))
+        if not ok:
+            failed.append(mention(s["id"], name_of(s)))
+        await asyncio.sleep(0.05)
+    if failed and not r["nudge_key"]:           # haftada bir marta yetarli
+        await push(bot, cfg, settings.admin_id, "⚠️ Tanlov eslatmasi yetib bormadi (botda /start bosmagan yoki bloklagan): "
+                   + ", ".join(failed))
+
+
 async def tick(bot: Bot, force: bool = False) -> None:
     cfg = await config()
     if not here(cfg):
@@ -660,6 +756,7 @@ async def tick(bot: Bot, force: bool = False) -> None:
             await ensure_round(cfg)
             for r in await rounds(cfg, status="neq.yopiq"):
                 await step(bot, cfg, r, force)
+            await nudge(bot, cfg)
         except DBError as e:
             logger.error("Tanlov bosqichi bajarilmadi: %s", e)
 
@@ -680,8 +777,9 @@ async def cb_award(call: CallbackQuery, bot: Bot):
     if not (is_judge(cfg, call.from_user.id) if act == "a" else is_head_admin(call.from_user.id)):
         return await call.answer("⛔ Bu tugma siz uchun emas", show_alert=True)
     r = await one("contest_rounds", int(_id))
+    p1, p2 = await prizes(r or {})
     need, new, extra = {"a": ("natija", "elon", {"boss_at": now().isoformat()}),
-                        "c": ("elon", "yopiq", {"admin_at": now().isoformat()}),
+                        "c": ("elon", "yopiq", {"admin_at": now().isoformat(), "prize_1": p1, "prize_2": p2}),
                         "b": ("elon", "natija", {"boss_at": None})}[act]
     if not r or r["status"] != need or not await move(r, new, **extra):
         return await call.answer("ℹ️ Bu bosqich allaqachon o'tgan", show_alert=True)
@@ -704,34 +802,35 @@ async def cb_award(call: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.regexp(r"^tn:p:\d+$"))
 async def cb_prize(call: CallbackQuery, state: FSMContext):
-    if not (cfg := await access(call)):
+    if not await access(call):
         return
-    if not is_judge(cfg, call.from_user.id):
-        return await call.answer("⛔ Summani faqat boshliq belgilaydi", show_alert=True)
-    await call.answer()
+    await call.answer()                                         # access: faqat boshliq yoki bosh admin
     await state.set_state(TanlovFSM.prize)
     await state.update_data(round=int(call.data.split(":")[2]))
     await call.message.answer("💰 1- va 2-yo'nalish summasini orasiga bo'sh joy qo'yib yuboring.\n"
-                              "Masalan: <code>80000 20000</code>\nMablag' ajratilmasa: <code>0 0</code>", reply_markup=kb(CANCEL))
+                              "Masalan: <code>60000 40000</code>\nMablag' ajratilmasa: <code>0 0</code>", reply_markup=kb(CANCEL))
 
 
 @router.message(TanlovFSM.prize, F.chat.type == "private", F.text, ~F.text.startswith("/"))
 async def on_prize(msg: Message, bot: Bot, state: FSMContext):
     found = re.fullmatch(r"\s*(\d{1,9})\s+(\d{1,9})\s*", msg.text)
     if not found:
-        return await msg.answer("⚠️ Ikkita son yuboring, masalan: <code>80000 20000</code>", reply_markup=kb(CANCEL))
-    cfg, _id = await config(), (await state.get_data()).get("round")
+        return await msg.answer("⚠️ Ikkita son yuboring, masalan: <code>60000 40000</code>", reply_markup=kb(CANCEL))
+    uid, cfg, _id = msg.from_user.id, await config(), (await state.get_data()).get("round")
     await state.clear()
-    if not here(cfg) or not is_judge(cfg, msg.from_user.id) or not _id:
+    if not here(cfg) or not (is_judge(cfg, uid) or is_head_admin(uid)) or not _id:
         return
     got = await db.update("contest_rounds", {"prize_1": int(found[1]), "prize_2": int(found[2])}, returning=True,
-                          id=f"eq.{_id}", status="eq.natija")
+                          id=f"eq.{_id}", status="in.(natija,elon)")
     if not got:
         return await msg.answer("ℹ️ Bu hafta uchun summani endi o'zgartirib bo'lmaydi.")
     r, rows = got[0], await entries(_id)
-    await msg.answer(f"✅ Saqlandi.\n\n{await prize_text(r, rows)}", reply_markup=award_kb(r))
-    if not is_head_admin(msg.from_user.id):
-        await push(bot, cfg, settings.admin_id, f"👔 Boshliq summani belgiladi ({period(r)}):\n\n{await prize_text(r, rows)}")
+    text = await prize_text(r, rows)
+    await msg.answer(f"✅ Saqlandi.\n\n{text}",
+                     reply_markup=award_kb(r) if is_judge(cfg, uid) and r["status"] == "natija" else kb([prize_btn(r)]))
+    # Ikkinchi tomon ham bilib turadi
+    other, who = (settings.kassa_boss_id, "Bosh admin") if is_head_admin(uid) else (settings.admin_id, "Boshliq")
+    await push(bot, cfg, other, f"💰 <b>{who} summani o'zgartirdi</b>\n📅 Hafta: {period(r)}\n\n{text}")
 
 
 # ── Muddatni cho'zish — faqat bosh admin ──────────────────────────────────
@@ -816,7 +915,8 @@ async def settings_view(bot: Bot, cfg: dict) -> tuple[str, InlineKeyboardMarkup]
     text = (f"🎯 <b>Haftalik tanlov — sozlama</b>\n\nHolati: <b>{mode}</b>\n👥 Guruh: {group}\n"
             f"👔 Boshliq: {'bor ✅' if settings.kassa_boss_id else 'BOSS_ID kiritilmagan ❌'}\n"
             f"💰 Reja: {fmt(int(await content.get('tanlov_1')))} + {fmt(int(await content.get('tanlov_2')))} so'm\n\n"
-            "📥 Juma 08:00 gacha qabul → ⭐ dushanba 10:00 gacha baho → 📣 dushanba 09:30 natija\n\n"
+            "📥 Juma 08:00 gacha qabul → ⭐ dushanba 10:00 gacha baho → 📣 dushanba 09:30 natija\n"
+            "🔔 Ish yubormaganlarga har kuni 11:00 va 17:30 da eslatma\n🏆 O'tgan g'oliblar: /goliblar\n\n"
             "Shart matni va summalar: /tahrir → Matn va kontaktlar\nGuruhni ulash: guruhda /tanlov_guruh")
     btns = {OFF: Btn(text="🔴 O'chirish", callback_data=f"tn:m:{OFF}"), TEST: Btn(text="🧪 Sinov", callback_data=f"tn:m:{TEST}"),
             ON: Btn(text="🟢 Yoqish", callback_data=f"tn:m:{ON}")}

@@ -52,7 +52,8 @@ HEAD = [C(command="panel", description="🌐 Web panel (kuzatish va tahrirlash)"
         C(command="oy", description="Kassa: oylik natija"),
         C(command="panel_yopish", description="Web panel seanslarini yopish")]
 CONTEST = C(command="tanlov", description="🎯 Haftalik tanlov: ish yuborish")
-JUDGE = C(command="baholash", description="⭐ Tanlov ishlari va ballar")
+JUDGE = [C(command="baholash", description="⭐ Tanlov ishlari va ballar"),
+         C(command="goliblar", description="🏆 Tanlov g'oliblari tarixi")]
 GROUP = [C(command="reklama_stat", description="Statistika"),
          C(command="reklama_users", description="Xodimlar"),
          C(command="reklama_reyting", description="Oylik reyting 🏆"),
@@ -79,14 +80,14 @@ async def set_bot_commands(bot: Bot) -> None:
     live = tanlov.here(cfg) and cfg["mode"] == tanlov.ON       # tanlov o'chiq bo'lsa, xodimlar menyusida ko'rinmaydi
     with_staff = PUBLIC + STAFF + ([CONTEST] if live else [])
     if settings.admin_id:
-        head = [CONTEST, JUDGE] if tanlov.here(cfg) else []
+        head = [CONTEST, *JUDGE] if tanlov.here(cfg) else []
         await _set(bot, PUBLIC + STAFF + head + ADMIN + HEAD, settings.admin_id)
     for uid in settings.extra_admins:
         await _set(bot, with_staff + ADMIN, uid)
     if settings.kassa_boss_id and settings.kassa_boss_id not in settings.admins:
         await _set(bot, PUBLIC + [C(command="hisobot", description="Kassa hisoboti"),
                                   C(command="oy", description="Kassa: oylik natija")]
-                   + ([JUDGE] if live else []), settings.kassa_boss_id)
+                   + (JUDGE if live else []), settings.kassa_boss_id)
     done = set(settings.admins) | {settings.kassa_boss_id}
     for uid in ({settings.job_id} | set(await staff_ids(force=True))) - done:
         if uid:

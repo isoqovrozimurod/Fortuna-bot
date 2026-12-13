@@ -509,7 +509,8 @@ create table if not exists public.contest_rounds (
   announce_at  timestamptz not null,
   judge_until  timestamptz not null,
   overdue     boolean not null default false,
-  remind_key  text,
+  remind_key  text,                               -- boshliqqa oxirgi eslatma vaqti
+  nudge_key   text,                               -- ish yubormaganlarga oxirgi eslatma vaqti
   ads         jsonb,                              -- 2-yo'nalish g'oliblari
   prize_1     bigint check (prize_1 >= 0),
   prize_2     bigint check (prize_2 >= 0),

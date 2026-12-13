@@ -44,6 +44,7 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
         "🎯 <b>HAFTALIK REKLAMA TANLOVI</b>\n\n"
         "Telegram va Instagram uchun reklama rasmi yoki videosini tayyorlang va shu yerga yuboring.\n\n"
         "📌 <b>Shartlar:</b>\n"
+        "• Har bir xodim qatnashadi\n"
         "• Haftasiga faqat <b>bitta</b> fayl. Yuborilgach, almashtirib bo'lmaydi\n"
         "• Qabul: har juma soat 08:00 gacha (shanba va yakshanba ham hisobga olinadi)\n"
         "• Ishni boshliq 1 dan 10 gacha baholaydi, qo'yilgan ball o'zgarmaydi\n"
@@ -54,8 +55,9 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
         "1. Eng yuqori ball olgan reklama ishi\n"
         "2. Hafta davomida eng ko'p reklama tarqatgan xodim (guruhdagi screenshotlar bo'yicha)\n\n"
         "🎁 G'oliblar rag'batlantiriladi. Eng yaxshi ishlar sahifalarimizga joylanadi."), "text"),
-    "tanlov_1": ("Tanlov: 1-yo'nalish mukofoti, so'm (xodimlarga ko'rinmaydi)", "80000", "int"),
-    "tanlov_2": ("Tanlov: 2-yo'nalish mukofoti, so'm (xodimlarga ko'rinmaydi)", "20000", "int"),
+    # Haqiqiy summalar faqat bazada (bot_kv): GitHub'dagi kod ochiq, bu yerga yozilmasin
+    "tanlov_1": ("Tanlov: 1-yo'nalish mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
+    "tanlov_2": ("Tanlov: 2-yo'nalish mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
     "credit_intro": ("\"Kredit turlari\" sarlavhasi", "💸 <b>Kreditni quyidagi shaxslar olishlari mumkin:</b>", "text"),
 }
 

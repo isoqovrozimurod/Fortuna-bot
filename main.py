@@ -37,7 +37,7 @@ ALLOWED_UPDATES = ["message", "callback_query", "chat_member", "my_chat_member",
 
 def setup_dispatcher() -> Dispatcher:
     from handlers import (broadcast, commands, download, editor, filial, groups, panel, personal_message,
-                          products, reklama, scoring, start, subscription, vacancy, valyuta)
+                          products, reklama, scoring, start, subscription, tanlov, vacancy, valyuta)
     from kassa import router as kassa_router
     from konvertatsiya import router as konv_router
 
@@ -46,7 +46,7 @@ def setup_dispatcher() -> Dispatcher:
         observer.middleware(subscription.SubscriptionMiddleware())
         observer.middleware(start.PhoneGateMiddleware())
     for r in (commands.router, panel.router, editor.router, subscription.router, groups.router, kassa_router,
-              reklama.router, start.router, konv_router, products.router, filial.router, valyuta.router,
+              reklama.router, tanlov.router, start.router, konv_router, products.router, filial.router, valyuta.router,
               vacancy.router, broadcast.router, download.router, scoring.router, personal_message.router):
         dp.include_router(r)
     return dp
@@ -54,11 +54,13 @@ def setup_dispatcher() -> Dispatcher:
 
 def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
     """shared=False — shu botning o'z ishlari; shared=True — ikkala botga umumiy ishlar."""
-    from handlers import download, groups, reklama
+    from handlers import download, groups, reklama, tanlov
     sch = AsyncIOScheduler(timezone=TZ)
     opts = {"misfire_grace_time": 600, "coalesce": True, "max_instances": 1}
     if not shared:
         sch.add_job(groups.recheck_groups, "cron", hour=0, minute=10, args=[bot], **opts)
+        # Tanlovni guruhga ulangan bot yuritadi (boshqasida va o'chiq holatda tick hech narsa qilmaydi)
+        sch.add_job(tanlov.tick, "cron", minute="*/5", args=[bot], **opts)
         return sch
     for func, cron in reklama.JOBS:
         sch.add_job(func, "cron", args=[bot], **cron, **opts)

@@ -498,3 +498,76 @@ left join (
   group by f.inviter_id) x on x.inviter_id = i.user_id;
 revoke all on public.panel_quota from public, anon, authenticated;
 grant select on public.panel_quota to service_role;
+
+-- ── Haftalik reklama tanlovi (handlers/tanlov.py). test = true — sinov rejimi yozuvlari ──
+create table if not exists public.contest_rounds (
+  id          bigint generated always as identity primary key,
+  week        date not null,                      -- qabul tugaydigan juma
+  test        boolean not null default false,
+  status      text not null default 'qabul' check (status in ('qabul','baholash','natija','elon','yopiq')),
+  submit_until timestamptz not null,
+  announce_at  timestamptz not null,
+  judge_until  timestamptz not null,
+  overdue     boolean not null default false,
+  remind_key  text,
+  ads         jsonb,                              -- 2-yo'nalish g'oliblari
+  prize_1     bigint check (prize_1 >= 0),
+  prize_2     bigint check (prize_2 >= 0),
+  boss_at     timestamptz,
+  admin_at    timestamptz,
+  created_at  timestamptz not null default now(),
+  unique (week, test)
+);
+create table if not exists public.contest_entries (
+  id         bigint generated always as identity primary key,
+  round_id   bigint not null references public.contest_rounds(id) on delete cascade,
+  staff_id   bigint not null references public.staff(id),
+  kind       text not null check (kind in ('photo','video','animation','document')),
+  file_id    text not null,
+  file_uid   text not null,
+  group_msg  bigint,
+  score      smallint check (score between 1 and 10),
+  scored_at  timestamptz,
+  created_at timestamptz not null default now(),
+  constraint contest_one_per_week unique (round_id, staff_id),
+  constraint contest_file_once unique (file_uid)
+);
+create index if not exists contest_entries_staff on public.contest_entries(staff_id);
+create table if not exists public.contest_extensions (
+  round_id bigint not null references public.contest_rounds(id) on delete cascade,
+  staff_id bigint not null references public.staff(id),
+  until    timestamptz not null,
+  primary key (round_id, staff_id)
+);
+create index if not exists contest_extensions_staff on public.contest_extensions(staff_id);
+
+-- Qo'yilgan ball bazada ham o'zgarmaydi
+create or replace function public.contest_score_lock() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if old.score is not null and new.score is distinct from old.score then
+    raise exception 'Qo''yilgan ballni o''zgartirib bo''lmaydi';
+  end if;
+  return new;
+end $$;
+drop trigger if exists contest_score_lock on public.contest_entries;
+create trigger contest_score_lock before update on public.contest_entries
+  for each row execute function public.contest_score_lock();
+
+alter table public.contest_rounds     enable row level security;
+alter table public.contest_entries    enable row level security;
+alter table public.contest_extensions enable row level security;
+revoke all on public.contest_rounds, public.contest_entries, public.contest_extensions from anon, authenticated;
+revoke execute on function public.contest_score_lock() from public, anon, authenticated;
+
+create or replace view hisobot.tanlov as
+select r.week as "Hafta (juma)", e.id as "Ish №",
+       trim(coalesce(s.first_name, '') || ' ' || coalesce(s.last_name, '')) as "Xodim",
+       e.kind as "Turi", e.score as "Ball",
+       to_char(e.created_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI') as "Yuborilgan",
+       to_char(e.scored_at at time zone 'Asia/Tashkent', 'DD.MM.YYYY HH24:MI') as "Baholangan"
+from public.contest_entries e
+join public.contest_rounds r on r.id = e.round_id
+left join public.staff s on s.id = e.staff_id
+where not r.test
+order by r.week desc, e.score desc nulls last;

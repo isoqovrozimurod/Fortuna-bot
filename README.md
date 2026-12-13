@@ -49,6 +49,7 @@ temp/              eski rasmlar (media omborida kalit bo'lmasa zaxira sifatida)
 - `/panel` — web panel havolasi (5 daqiqa, bir martalik). `/panel_yopish` — barcha sessiyalarni yopish.
 - `/tahrir` — kredit turlari, filiallar, telefonlar, matnlar, rasmlar, sozlamalarni bot ichida tahrirlash.
 - `/job` — vakansiyalar, `/broadcast`, `/xabar`, `/chanel`, `/reklama_reyting`, `/kassa`, `/hisobot` va boshqalar.
+- `/tanlov_sozlama` — haftalik reklama tanlovi (beta, standart holatda o'chiq). Yopiq guruhda `/tanlov_guruh`, keyin "🧪 Sinov" yoki "🟢 Yoqish". Xodim: `/tanlov`, boshliq: `/baholash`.
 - Rasm almashtirish: kanalga `#pensiya #almashtir` izohi bilan yangi rasm joylang.
 
 ## Kalkulyator limiti

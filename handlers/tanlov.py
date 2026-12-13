@@ -52,6 +52,13 @@ SLOT_WINDOW = timedelta(minutes=25)
 _lock = asyncio.Lock()
 
 
+HOWTO = ("📝 <b>Qanday qatnashiladi:</b>\n"
+         "1. Telegram va Instagram uchun bitta reklama rasmi yoki videosini tayyorlang\n"
+         "2. Pastdagi «📤 Ishtirok etish» tugmasini bosing yoki shu botga /tanlov deb yozing\n"
+         "3. Rasm yoki videoni shu yerga yuboring\n"
+         "4. «✅ Ha, yuborilsin» tugmasini bosing. Bot sizga ish raqamini beradi")
+
+
 class TanlovFSM(StatesGroup):
     file = State()
     prize = State()
@@ -250,16 +257,27 @@ async def prizes(r: dict) -> tuple[int, int]:
     return out[0], out[1]
 
 
-async def prize_text(r: dict, rows: list[dict]) -> str:
-    """Faqat boshliq va bosh admin uchun."""
-    lines = []
+async def shares(r: dict, rows: list[dict]) -> list[dict]:
+    """Kimga qancha tegadi: yo'nalish summasi g'oliblariga teng bo'linadi, ikkalasida yutgan — ikkalasini oladi.
+    Summasi 0 yoki g'olibi yo'q yo'nalish hisobga kirmaydi; hech narsa tegmasa — bo'sh ro'yxat."""
+    out: dict[int, dict] = {}
     for n, total, people in zip((1, 2), await prizes(r), (winners(rows), r.get("ads") or [])):
-        line = f"{n}-yo'nalish: <b>{fmt(total)} so'm</b>" if people else f"{n}-yo'nalish: g'olib yo'q"
-        if len(people) > 1 and total:
-            line += f" ({len(people)} g'olibga teng: {fmt(total // len(people))} so'mdan)"
-        lines.append(line)
-    state = "reja, o'zgartirishingiz mumkin" if r.get("prize_1") is None else "belgilangan"
-    return f"💰 <b>Mukofot</b> ({state}):\n" + "\n".join(lines) + "\n🔒 Xodimlarga summa aytilmaydi."
+        part = total // len(people) if people else 0
+        for p in people if part else []:
+            who = out.setdefault(p.get("staff_id") or p["id"], {"name": p["name"], "sum": 0, "parts": []})
+            who["sum"] += part
+            who["parts"].append(f"{n}-yo'nalish {fmt(part)}")
+    return sorted(({"id": k, **v} for k, v in out.items()), key=lambda x: -x["sum"])
+
+
+async def prize_text(r: dict, rows: list[dict]) -> str:
+    """Pul taqsimoti (oldida bo'sh qator bilan) — faqat boshliq va bosh admin uchun. Summa 0 bo'lsa — bo'sh matn."""
+    people = await shares(r, rows)
+    if not people:
+        return ""
+    lines = [f"• {mention(p['id'], p['name'])} — <b>{fmt(p['sum'])} so'm</b> ({' + '.join(p['parts'])})" for p in people]
+    return (f"\n\n💰 <b>Kimga qancha (jami {fmt(sum(p['sum'] for p in people))} so'm):</b>\n" + "\n".join(lines)
+            + "\n🔒 Xodimlarga summa aytilmaydi.")
 
 
 # ── /tanlov: fayl yuborish ────────────────────────────────────────────────
@@ -315,7 +333,7 @@ async def open_form(msg: Message, uid: int, state: FSMContext):
                                 f"fayl qabul qilinadi.\n➡️ Keyingisini {until:%d.%m} soat {until:%H:%M} dan keyin yuborasiz.")
     await state.set_state(TanlovFSM.file)
     await msg.answer(f"{text}\n\n⏰ Muddat: <b>{until:%d.%m.%Y} soat {until:%H:%M}</b> gacha\n\n"
-                     "📤 <b>Rasm yoki videoni shu yerga yuboring.</b>", reply_markup=kb(CANCEL))
+                     "📤 <b>Rasm yoki videoni shu yerga yuboring</b> va «✅ Ha, yuborilsin» tugmasini bosing.", reply_markup=kb(CANCEL))
 
 
 @router.message(TanlovFSM.file, F.chat.type == "private", ~F.text.startswith("/"))
@@ -418,7 +436,7 @@ async def list_view(cfg: dict, r: dict, uid: int) -> tuple[str, InlineKeyboardMa
              "elon": "⏳ Bosh admin tasdig'i kutilmoqda", "yopiq": "✅ Yakunlangan"}
     text = rating(cfg, r, rows, "TANLOV ISHLARI VA BALLAR") + f"\n\n{names[r['status']]}"
     if r["status"] in ("natija", "elon", "yopiq"):
-        text += f"\n\n{winners_text(r, rows)}\n\n{await prize_text(r, rows)}"
+        text += f"\n\n{winners_text(r, rows)}{await prize_text(r, rows)}"
     wait = [e for e in rows if not e.get("score")]
     ids = [x["id"] for x in all_]
     i = ids.index(r["id"])
@@ -449,7 +467,7 @@ async def history_view(cfg: dict, page: int) -> tuple[str, InlineKeyboardMarkup]
     works, lines, btns = await entries(*(r["id"] for r in part)), ["🏆 <b>G'OLIBLAR TARIXI</b>"], []
     for r in part:
         rows = [e for e in works if e["round_id"] == r["id"]]
-        best, ads, (p1, p2) = winners(rows), r.get("ads") or [], await prizes(r)
+        best, ads = winners(rows), r.get("ads") or []
         lines.append(f"\n{'➖' * 10}\n📅 <b>{period(r)}</b>" + ("" if r["status"] == "yopiq" else " · ⏳ hali taqdirlanmagan"))
         for e in best:
             url = link(cfg, e)
@@ -458,9 +476,9 @@ async def history_view(cfg: dict, page: int) -> tuple[str, InlineKeyboardMarkup]
             btns.append([Btn(text=f"{KINDS[e['kind']].split()[0]} {period(r)[:13]} · {e['name']} ({e['score']})",
                              callback_data=f"tn:v:{e['id']}")])
         lines += [f"📣 {mention(a['id'], a['name'])} — <b>{a['total']} ta</b> reklama" for a in ads]
-        if best or ads:
-            lines.append(f"💰 {fmt(p1 if best else 0)} + {fmt(p2 if ads else 0)} so'm")
-        else:
+        if money := await shares(r, rows):
+            lines.append("💰 " + ", ".join(f"{html.escape(p['name'])}: <b>{fmt(p['sum'])} so'm</b>" for p in money))
+        if not best and not ads:
             lines.append("G'olib yo'q")
     nav = [Btn(text="◀️ Yangiroq", callback_data=f"tn:h:{page - 1}")] if page else []
     if page + 1 < pages:
@@ -664,7 +682,7 @@ async def publish(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
         logger.error("Tanlov natijasi guruhga yuborilmadi: %s", e)
     await ask_award(bot, cfg, r, rows, full)
     note = f"\n\n⚠️ Natija yetib bormadi: {', '.join(failed)}" if failed else ""
-    await push(bot, cfg, settings.admin_id, f"{full}\n\n{await prize_text(r, rows)}{note}",
+    await push(bot, cfg, settings.admin_id, f"{full}{await prize_text(r, rows)}{note}",
                kb([Btn(text="👁 Ishlarni ko'rish", callback_data=f"tn:v:{ranked(rows)[0][1]['id']}")] if rows else [],
                   [prize_btn(r)]))
 
@@ -672,7 +690,7 @@ async def publish(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
 async def ask_award(bot: Bot, cfg: dict, r: dict, rows: list[dict], head: str = "") -> None:
     head = head or f"⏰ <b>Eslatma: tanlov g'oliblari hali taqdirlanmadi</b>\n📅 Hafta: {period(r)}\n\n{winners_text(r, rows)}"
     await push(bot, cfg, settings.kassa_boss_id,
-               f"{head}\n\n{await prize_text(r, rows)}\n\n🎁 <b>G'oliblarni taqdirlang va natijani barcha xodimlarga e'lon "
+               f"{head}{await prize_text(r, rows)}\n\n🎁 <b>G'oliblarni taqdirlang va natijani barcha xodimlarga e'lon "
                "qiling.</b> Shundan keyin tugmani bosing:", award_kb(r))
 
 
@@ -735,8 +753,8 @@ async def nudge(bot: Bot, cfg: dict) -> None:
             continue
         head = "📣 <b>Yangi tanlov haftasi boshlandi!</b>" if not r["nudge_key"] and target["id"] == r["id"] else \
             "⏰ <b>Siz bu haftalik tanlovga hali ish yubormadingiz!</b>"
-        ok = await push(bot, cfg, s["id"], f"{head}\n\n🎯 Har bir xodim tanlovda ishtirok etishi kerak: Telegram va Instagram "
-                        f"uchun bitta reklama rasmi yoki videosini tayyorlab yuboring.\n\n⏳ Muddat: <b>{until:%d.%m soat %H:%M}"
+        ok = await push(bot, cfg, s["id"], f"{head}\n\n🎯 Har bir xodim tanlovda ishtirok etishi kerak.\n\n{HOWTO}"
+                        f"\n\n⏳ Muddat: <b>{until:%d.%m soat %H:%M}"
                         f"</b> gacha ({left(until)} qoldi)\n🎁 G'oliblar rag'batlantiriladi.",
                         kb([Btn(text="📤 Ishtirok etish", callback_data="tn:join")]))
         if not ok:
@@ -764,7 +782,7 @@ async def tick(bot: Bot, force: bool = False) -> None:
 # ── Taqdirlash: boshliq → bosh admin ──────────────────────────────────────
 async def ask_confirm(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
     await push(bot, cfg, settings.admin_id,
-               f"👔 <b>Boshliq natija e'lon qilinganini bildirdi</b>\n📅 Hafta: {period(r)}\n\n{winners_text(r, rows)}\n\n"
+               f"👔 <b>Boshliq natija e'lon qilinganini bildirdi</b>\n📅 Hafta: {period(r)}\n\n{winners_text(r, rows)}"
                f"{await prize_text(r, rows)}\n\nG'oliblar haqiqatan taqdirlandimi?", confirm_kb(r))
 
 
@@ -825,12 +843,12 @@ async def on_prize(msg: Message, bot: Bot, state: FSMContext):
     if not got:
         return await msg.answer("ℹ️ Bu hafta uchun summani endi o'zgartirib bo'lmaydi.")
     r, rows = got[0], await entries(_id)
-    text = await prize_text(r, rows)
-    await msg.answer(f"✅ Saqlandi.\n\n{text}",
+    text = await prize_text(r, rows) or "\n\nBu hafta mablag' ajratilmadi: xabarlarda summa yozilmaydi."
+    await msg.answer(f"✅ Saqlandi.{text}",
                      reply_markup=award_kb(r) if is_judge(cfg, uid) and r["status"] == "natija" else kb([prize_btn(r)]))
     # Ikkinchi tomon ham bilib turadi
     other, who = (settings.kassa_boss_id, "Bosh admin") if is_head_admin(uid) else (settings.admin_id, "Boshliq")
-    await push(bot, cfg, other, f"💰 <b>{who} summani o'zgartirdi</b>\n📅 Hafta: {period(r)}\n\n{text}")
+    await push(bot, cfg, other, f"💰 <b>{who} summani o'zgartirdi</b>\n📅 Hafta: {period(r)}{text}")
 
 
 # ── Muddatni cho'zish — faqat bosh admin ──────────────────────────────────
@@ -912,9 +930,11 @@ async def settings_view(bot: Bot, cfg: dict) -> tuple[str, InlineKeyboardMarkup]
         with contextlib.suppress(Exception):
             n = await bot.get_chat_member_count(cfg["chat"])
             group = f"{html.escape((await bot.get_chat(cfg['chat'])).title or '')} — {n} a'zo (@{cfg['bot']})"
+    plan = await prizes({})
+    money = " + ".join(fmt(p) for p in plan) + " so'm" if any(plan) else "mablag' ajratilmagan"
     text = (f"🎯 <b>Haftalik tanlov — sozlama</b>\n\nHolati: <b>{mode}</b>\n👥 Guruh: {group}\n"
             f"👔 Boshliq: {'bor ✅' if settings.kassa_boss_id else 'BOSS_ID kiritilmagan ❌'}\n"
-            f"💰 Reja: {fmt(int(await content.get('tanlov_1')))} + {fmt(int(await content.get('tanlov_2')))} so'm\n\n"
+            f"💰 Reja: {money}\n\n"
             "📥 Juma 08:00 gacha qabul → ⭐ dushanba 10:00 gacha baho → 📣 dushanba 09:30 natija\n"
             "🔔 Ish yubormaganlarga har kuni 11:00 va 17:30 da eslatma\n🏆 O'tgan g'oliblar: /goliblar\n\n"
             "Shart matni va summalar: /tahrir → Matn va kontaktlar\nGuruhni ulash: guruhda /tanlov_guruh")

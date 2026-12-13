@@ -269,7 +269,7 @@ def test_full_week(w):
         assert "4/10 ball" in to(log, ADMIN)
         assert not to(log, VALI)
         assert "so'm" not in to(log, CHAT) and to(log, CHAT).count("🥇") == 2 and "🥉" in to(log, CHAT)
-        assert "30 000 so'mdan" in to(log, BOSS) and "20 000 so'mdan" in to(log, BOSS)
+        assert to(log, BOSS).count("<b>50 000 so'm</b> (1-yo'nalish 30 000 + 2-yo'nalish 20 000)") == 2
         assert "t.me/c/1234567890/" in to(log, CHAT)
 
         assert not await w.tick(11, 9, 35)
@@ -414,6 +414,7 @@ def test_daily_nudge(w):
     async def go():
         log = await w.tick(4, 11)
         assert all("Yangi tanlov haftasi" in to(log, u) for u in (ADMIN, AZIZ, BOBUR, VALI)) and not to(log, BOSS)
+        assert "Qanday qatnashiladi" in to(log, AZIZ) and "/tanlov" in to(log, AZIZ)
         assert not await w.tick(4, 11, 5)
         await w.submit(AZIZ)
         w.session.blocked.add(VALI)
@@ -449,7 +450,7 @@ def test_winners_history(w):
             log = await w.say(viewer, "/goliblar")
             text = to(log, viewer)
             assert text.count("10 ball") == 5 and "5 ball" not in text and "05.02 – 12.02.2027" in text
-            assert "9 ta</b> reklama" in text and "60 000 + 40 000" in text and "t.me/c/" in text
+            assert "9 ta</b> reklama" in text and "Aziz: <b>" in text and "t.me/c/" in text
         btn = [b for row in log[0][1].reply_markup.inline_keyboard for b in row]
         assert len([b for b in btn if b.callback_data.startswith("tn:v:")]) == 5
         assert any(n == "SendVideo" for n, _ in await w.press(BOSS, btn[0].callback_data))
@@ -485,4 +486,34 @@ def test_money_never_leaves_private_chats(w):
         await w.press(BOSS, f"tn:a:{r}")
         await w.press(ADMIN, f"tn:c:{r}")
         assert w.round()["status"] == "yopiq" and not leaks
+    run(go())
+
+
+def test_shares_and_zero_money(w):
+    """Summa natijaga qarab bo'linadi; 0 bo'lsa — xabarlarda pul haqida umuman yozilmaydi."""
+    rows = [{"id": 1, "staff_id": AZIZ, "name": "Aziz", "score": 9}, {"id": 2, "staff_id": BOBUR, "name": "Bobur", "score": 9},
+            {"id": 3, "staff_id": VALI, "name": "Vali", "score": 5}]
+    ad = [{"id": AZIZ, "name": "Aziz", "total": 9}]
+
+    def split(p1, p2, rows=rows, ads=ad):
+        return {x["name"]: x["sum"] for x in run(tanlov.shares({"prize_1": p1, "prize_2": p2, "ads": ads}, rows))}
+    assert split(60000, 40000) == {"Aziz": 70000, "Bobur": 30000}
+    assert split(60000, 0) == {"Aziz": 30000, "Bobur": 30000}
+    assert split(0, 40000) == {"Aziz": 40000}
+    assert split(60000, 40000, rows=[]) == {"Aziz": 40000}
+    assert split(60000, 40000, ads=[]) == {"Aziz": 30000, "Bobur": 30000}
+    assert split(0, 0) == {} and run(tanlov.prize_text({"prize_1": 0, "prize_2": 0, "ads": ad}, rows)) == ""
+
+    async def go():
+        await w.submit(AZIZ)
+        await w.score(w.entry(AZIZ), 8)
+        await w.tick(8, 8)
+        await w.tick(11, 9, 30)
+        r = w.round()["id"]
+        await w.press(BOSS, f"tn:p:{r}")
+        assert "ajratilmadi" in to(await w.say(BOSS, "0 0"), BOSS)
+        texts = [to(await w.tick(11, 12, 30), BOSS), to(await w.press(BOSS, f"tn:a:{r}"), ADMIN),
+                 to(await w.say(ADMIN, "/baholash"), ADMIN), to(await w.say(ADMIN, "/goliblar"), ADMIN)]
+        for t in texts:
+            assert "Aziz" in t and "so'm" not in t and "💰" not in t and "umma" not in t, t
     run(go())

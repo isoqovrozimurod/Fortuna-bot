@@ -1,7 +1,7 @@
 """Haftalik reklama tanlovi (beta). Standart holat — O'CHIQ: yoqilmaguncha xodimlar hech narsa ko'rmaydi.
 
-  1-yo'nalish — eng yaxshi rasm/video: xodim /tanlov orqali haftasiga BITTA fayl yuboradi, boshliq 1–10 ball qo'yadi.
-  2-yo'nalish — eng ko'p reklama tarqatgan xodim (dushanba–yakshanba screenshotlari, handlers/reklama.py).
+  1-yo'nalish (Creator) — eng yaxshi rasm/video: xodim /tanlov orqali haftasiga BITTA fayl yuboradi, boshliq 1–10 ball qo'yadi.
+  2-yo'nalish (Screenshot) — eng ko'p reklama tarqatgan xodim (dushanba–yakshanba screenshotlari, handlers/reklama.py).
 
 Hafta (contest_rounds.status):
   qabul     juma 08:00 gacha fayl olinadi → guruhga va boshliqqa boradi
@@ -22,17 +22,20 @@ import contextlib
 import html
 import logging
 import re
+import uuid
 from datetime import date, datetime, time, timedelta
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import BotCommand, BotCommandScopeChatMember, CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
+from aiogram.types import (BotCommand, BotCommandScopeChatMember, BufferedInputFile, CallbackQuery, InlineKeyboardButton as Btn,
+                           InlineKeyboardMarkup, Message)
 
-from core import content, runtime
+from core import cert, content, runtime
 from core.auth import IsHeadAdmin, is_head_admin, staff_ids
 from core.config import TZ, settings
+from core.cert import DIRECTIONS
 from core.db import DBError, db, kv_get, kv_set
 from core.loan import fmt
 from handlers.reklama import active_staff, has_plan, mention, name_of, totals
@@ -51,7 +54,8 @@ EARLY_SLOTS = {6: time(18, 0), 0: time(9, 0)}                           # bahola
 NUDGE_SLOTS = (time(11, 0), time(17, 30))                               # ish yubormaganlarga, har kuni
 PAGE = 5                                                                # /goliblar: bir sahifada nechta hafta
 SLOT_WINDOW = timedelta(minutes=25)
-_lock = asyncio.Lock()
+_lock, _cert_lock = asyncio.Lock(), asyncio.Lock()
+ICON = {1: "🎨", 2: "📣"}
 
 
 HOWTO = ("📝 <b>Qanday qatnashiladi:</b>\n"
@@ -246,8 +250,8 @@ def winners_text(r: dict, rows: list[dict]) -> str:
     d1, d2 = ad_days(r)
     one_ = ", ".join(f"{mention(e['staff_id'], e['name'])} — <b>{e['score']} ball</b>" for e in best) or "g'olib yo'q"
     two = ", ".join(f"{mention(a['id'], a['name'])} — <b>{a['total']} ta</b>" for a in ads) or "g'olib yo'q"
-    return (f"🎨 <b>1-yo'nalish</b> (eng yaxshi reklama ishi):\n{one_}\n\n"
-            f"📣 <b>2-yo'nalish</b> (eng ko'p reklama tarqatgan, {d1:%d.%m}–{d2:%d.%m}):\n{two}")
+    return (f"🎨 <b>1-yo'nalish (Creator)</b> — eng yaxshi reklama ishi:\n{one_}\n\n"
+            f"📣 <b>2-yo'nalish (Screenshot)</b> — eng ko'p reklama tarqatgan, {d1:%d.%m}–{d2:%d.%m}:\n{two}")
 
 
 async def prizes(r: dict) -> tuple[int, int]:
@@ -268,7 +272,7 @@ async def shares(r: dict, rows: list[dict]) -> list[dict]:
         for p in people if part else []:
             who = out.setdefault(p.get("staff_id") or p["id"], {"name": p["name"], "sum": 0, "parts": []})
             who["sum"] += part
-            who["parts"].append(f"{n}-yo'nalish {fmt(part)}")
+            who["parts"].append(f"{DIRECTIONS[n][0]} {fmt(part)}")
     return sorted(({"id": k, **v} for k, v in out.items()), key=lambda x: -x["sum"])
 
 
@@ -464,6 +468,12 @@ async def history_view(cfg: dict, page: int) -> tuple[str, InlineKeyboardMarkup]
     page = min(max(page, 0), pages - 1)
     part = all_[page * PAGE:(page + 1) * PAGE]
     works, lines, btns = await entries(*(r["id"] for r in part)), ["🏆 <b>G'OLIBLAR TARIXI</b>"], []
+    from web.panel import public_url
+    certs, base = await cert_links([r["id"] for r in part]), public_url()
+
+    def diploma(rid: int, uid: int, n: int) -> str:
+        _id = certs.get((rid, uid, n))
+        return f' · <a href="{base}/certs/{_id}">🎓</a>' if _id and base else ""
     for r in part:
         rows = [e for e in works if e["round_id"] == r["id"]]
         best, ads = winners(rows), r.get("ads") or []
@@ -471,10 +481,11 @@ async def history_view(cfg: dict, page: int) -> tuple[str, InlineKeyboardMarkup]
         for e in best:
             url = link(cfg, e)
             no = f'<a href="{url}">№{e["id"]}</a>' if url else f"№{e['id']}"
-            lines.append(f"🎨 {mention(e['staff_id'], e['name'])} — <b>{e['score']} ball</b> · {KINDS[e['kind']]} {no}")
+            lines.append(f"🎨 {mention(e['staff_id'], e['name'])} — <b>{e['score']} ball</b> · {KINDS[e['kind']]} {no}"
+                         + diploma(r["id"], e["staff_id"], 1))
             btns.append([Btn(text=f"{KINDS[e['kind']].split()[0]} {period(r)[:13]} · {e['name']} ({e['score']})",
                              callback_data=f"tn:v:{e['id']}")])
-        lines += [f"📣 {mention(a['id'], a['name'])} — <b>{a['total']} ta</b> reklama" for a in ads]
+        lines += [f"📣 {mention(a['id'], a['name'])} — <b>{a['total']} ta</b> reklama" + diploma(r["id"], a["id"], 2) for a in ads]
         if money := await shares(r, rows):
             lines.append("💰 " + ", ".join(f"{html.escape(p['name'])}: <b>{fmt(p['sum'])} so'm</b>" for p in money))
         if not best and not ads:
@@ -666,9 +677,9 @@ async def publish(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
         if uid in mine:
             text += f"\n⭐ №{mine[uid]['id']} ishingiz: <b>{mine[uid]['score']}/10 ball</b>"
         if uid in best:
-            text += "\n🏆 <b>Tabriklaymiz! Siz eng yaxshi ish bo'yicha g'olibsiz!</b>"
+            text += "\n🎨 <b>Tabriklaymiz! Siz Creator yo'nalishi g'olibisiz</b> — eng yaxshi reklama ishi!"
         if uid in ads:
-            text += f"\n📣 <b>Tabriklaymiz! Siz eng ko'p reklama tarqatdingiz: {ads[uid]['total']} ta!</b>"
+            text += f"\n📣 <b>Tabriklaymiz! Siz Screenshot yo'nalishi g'olibisiz</b> — eng ko'p reklama tarqatdingiz: {ads[uid]['total']} ta!"
         if uid in best or uid in ads:
             text += "\n\n🤫 G'oliblar taqdirlash paytida e'lon qilinadi, ungacha hech kimga aytmang."
         else:
@@ -817,6 +828,81 @@ async def cb_award(call: CallbackQuery, bot: Bot):
     else:
         for uid in {settings.kassa_boss_id, settings.admin_id}:
             await push(bot, cfg, uid, f"🏁 <b>Tanlov yakunlandi</b>\n📅 Hafta: {period(r)}\nG'oliblar taqdirlandi. Rahmat!")
+        await give_certs(bot, cfg, r, rows)
+
+
+# ── Sertifikat: hafta yakunlangach g'oliblarga ────────────────────────────
+async def cert_links(round_ids: list[int]) -> dict[tuple[int, int, int], str]:
+    """(hafta, xodim, yo'nalish) → sertifikat ID'si."""
+    if not round_ids:
+        return {}
+    rows = await db.select("contest_certs", select="id,round_id,staff_id,direction", round_id=f"in.({','.join(map(str, round_ids))})")
+    return {(c["round_id"], c["staff_id"], c["direction"]): c["id"] for c in rows}
+
+
+async def give_certs(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
+    """Har bir g'oliblikka bitta sertifikat: chiziladi, bazaga yoziladi, g'olibga va yopiq guruhga yuboriladi.
+    Qayta chaqirilsa faqat yetishmayotganini yaratadi va yetib bormaganini yuboradi."""
+    from web.panel import public_url
+    again = kb([Btn(text="🔁 Qayta yuborish", callback_data=f"tn:e:{r['id']}")])
+    base, done, failed = public_url(), [], []
+    async with _cert_lock:
+        try:
+            if not base:
+                raise ValueError("servis manzili aniqlanmadi (PUBLIC_URL)")
+            have = {(c["staff_id"], c["direction"]): c for c in await db.select("contest_certs", round_id=f"eq.{r['id']}")}
+            d1, d2 = ad_days(r)
+            weeks = {1: period(r), 2: f"{d1:%d.%m} – {d2:%d.%m.%Y}"}
+            for n, uid, name in [(1, e["staff_id"], e["name"]) for e in winners(rows)] + [
+                    (2, a["id"], a["name"]) for a in r.get("ads") or []]:
+                c, new = have.get((uid, n)), False
+                if not c:
+                    _id, new = str(uuid.uuid4()), True
+                    image = await asyncio.to_thread(cert.render, _id, f"{base}/certs/{_id}", name, weeks[n], n, bool(r["test"]))
+                    c = {"id": _id, "round_id": r["id"], "staff_id": uid, "direction": n, "name": name, "period": weeks[n],
+                         "image": "\\x" + image.hex()}
+                    await db.insert("contest_certs", c)
+                url, title = f"{base}/certs/{c['id']}", DIRECTIONS[n][0]
+                who = f"{mention(uid, name)} ({title})"
+                open_ = kb([Btn(text="🔗 Sertifikatni ochish", url=url)]) if url.startswith("https://") else None
+                body = bytes.fromhex(c["image"][2:])
+
+                def photo():
+                    return {"kind": "photo", "file_id": BufferedInputFile(body, f"sertifikat_{title}.jpg")}
+                if new:
+                    with contextlib.suppress(Exception):
+                        await send(bot, cfg["chat"], f"🎓 <b>Sertifikat</b> · {ICON[n]} {who}\n📅 {weeks[n]}", open_, photo())
+                if c.get("sent_at"):
+                    continue
+                if await push(bot, cfg, uid, f"🎓 <b>Tabriklaymiz, {html.escape(name)}!</b>\n\nSiz haftalik reklama tanlovining "
+                              f"{ICON[n]} <b>{title}</b> yo'nalishida g'olib bo'ldingiz. Bu sizning sertifikatingiz.\n📅 {weeks[n]}\n\n"
+                              "📱 QR-kod yoki tugma orqali sertifikatning haqiqiyligini istalgan odam tekshira oladi.", open_, photo()):
+                    await db.update("contest_certs", {"sent_at": now().isoformat()}, id=f"eq.{c['id']}")
+                    done.append(who)
+                else:
+                    failed.append(who)
+        except Exception as e:  # noqa: BLE001 — hafta allaqachon yakunlangan, admin qayta yuboradi
+            logger.exception("Sertifikat berilmadi")
+            await push(bot, cfg, settings.admin_id, f"⚠️ Sertifikat tayyorlashda xato: {html.escape(str(e))[:200]}", again)
+            return
+    if done or failed:
+        await push(bot, cfg, settings.admin_id, f"🎓 <b>Sertifikatlar</b> · {period(r)}"
+                   + (f"\n✅ Yuborildi: {', '.join(done)}" if done else "")
+                   + (f"\n⚠️ Yetib bormadi: {', '.join(failed)}. Ular botda /start bossin, keyin qayta yuboring." if failed else ""),
+                   again if failed else None)
+
+
+@router.callback_query(F.data.regexp(r"^tn:e:\d+$"), IsHeadAdmin())
+async def cb_certs(call: CallbackQuery, bot: Bot):
+    if not (cfg := await access(call)):
+        return
+    r = await one("contest_rounds", int(call.data.split(":")[2]))
+    if not r or r["status"] != "yopiq":
+        return await call.answer("ℹ️ Bu hafta hali yakunlanmagan", show_alert=True)
+    await call.answer("⏳ Yuborilmoqda…")
+    with contextlib.suppress(Exception):
+        await call.message.edit_reply_markup(reply_markup=None)
+    await give_certs(bot, cfg, r, await entries(r["id"]))
 
 
 @router.callback_query(F.data.regexp(r"^tn:p:\d+$"))
@@ -826,7 +912,7 @@ async def cb_prize(call: CallbackQuery, state: FSMContext):
     await call.answer()                                         # access: faqat boshliq yoki bosh admin
     await state.set_state(TanlovFSM.prize)
     await state.update_data(round=int(call.data.split(":")[2]))
-    await call.message.answer("💰 1- va 2-yo'nalish summasini orasiga bo'sh joy qo'yib yuboring.\n"
+    await call.message.answer("💰 1-yo'nalish (Creator) va 2-yo'nalish (Screenshot) summasini orasiga bo'sh joy qo'yib yuboring.\n"
                               "Masalan: <code>60000 40000</code>\nMablag' ajratilmasa: <code>0 0</code>", reply_markup=kb(CANCEL))
 
 
@@ -914,6 +1000,7 @@ async def panel_data(limit: int = 60) -> dict:
     last = (await rounds(cfg))[-limit:]
     works = await entries(*(r["id"] for r in last)) if last else []
     staff = [s for s in await active_staff() if has_plan(s["id"])]
+    certs = await cert_links([r["id"] for r in last])
     weeks, people = [], {}
     for r in reversed(last):
         mine = [e for e in works if e["round_id"] == r["id"]]
@@ -935,7 +1022,8 @@ async def panel_data(limit: int = 60) -> dict:
                    "url": link(cfg, e) if e else None, "sent_at": e["created_at"] if e else None,
                    "score": e["score"] if e else None, "place": place.get(uid), "shots": n,
                    "shots_place": 1 + sum(x > n for x in shots.values()) if n else None,
-                   "win_1": uid in best, "win_2": uid in top, "sum": money[uid]["sum"] if uid in money else 0}
+                   "win_1": uid in best, "win_2": uid in top, "cert_1": certs.get((r["id"], uid, 1)),
+                   "cert_2": certs.get((r["id"], uid, 2)), "sum": money[uid]["sum"] if uid in money else 0}
             rows.append(row)
             p = people.setdefault(uid, {"staff_id": uid, "name": name, "sent": 0, "scored": 0, "points": 0, "win_1": 0,
                                         "win_2": 0, "sum": 0})

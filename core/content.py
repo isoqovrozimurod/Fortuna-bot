@@ -52,12 +52,12 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
         "• 🎙 O'zingiz yoki boshqa odam gapirgan jonli videoning yutish imkoniyati eng yuqori\n"
         "• Ish o'zingizniki va yangi bo'lsin\n\n"
         "🏆 <b>Ikki yo'nalishda g'olib aniqlanadi:</b>\n"
-        "1. Eng yuqori ball olgan reklama ishi\n"
-        "2. Hafta davomida eng ko'p reklama tarqatgan xodim (guruhdagi screenshotlar bo'yicha)\n\n"
-        "🎁 G'oliblar rag'batlantiriladi. Eng yaxshi ishlar sahifalarimizga joylanadi."), "text"),
+        "1. 🎨 <b>Creator</b>: eng yuqori ball olgan reklama ishi\n"
+        "2. 📣 <b>Screenshot</b>: hafta davomida eng ko'p reklama tarqatgan xodim (guruhdagi screenshotlar bo'yicha)\n\n"
+        "🎁 G'oliblar rag'batlantiriladi va ismi yozilgan sertifikat oladi. Eng yaxshi ishlar sahifalarimizga joylanadi."), "text"),
     # Haqiqiy summalar faqat bazada (bot_kv): GitHub'dagi kod ochiq, bu yerga yozilmasin
-    "tanlov_1": ("Tanlov: 1-yo'nalish mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
-    "tanlov_2": ("Tanlov: 2-yo'nalish mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
+    "tanlov_1": ("Tanlov: 1-yo'nalish (Creator) mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
+    "tanlov_2": ("Tanlov: 2-yo'nalish (Screenshot) mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
     "credit_intro": ("\"Kredit turlari\" sarlavhasi", "💸 <b>Kreditni quyidagi shaxslar olishlari mumkin:</b>", "text"),
 }
 

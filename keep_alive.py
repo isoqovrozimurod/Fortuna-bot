@@ -26,6 +26,11 @@ async def start_server():
         panel.setup(app)
     except Exception:  # noqa: BLE001 — panel ishlamasa ham health-check ishlashi shart
         logger.exception("Web panel ulanmadi")
+    try:
+        from web import certs
+        certs.setup(app)
+    except Exception:  # noqa: BLE001
+        logger.exception("Sertifikat sahifasi ulanmadi")
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

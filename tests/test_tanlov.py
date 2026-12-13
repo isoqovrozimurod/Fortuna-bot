@@ -29,11 +29,12 @@ dp.include_router(tanlov.router)
 class FakeDB:
     """PostgREST'ning tanlov ishlatadigan qismi: filtrlar, noyoblik, ball qulfi."""
     KEYS = {"contest_rounds": [("week", "test")], "contest_extensions": [("round_id", "staff_id")],
+            "contest_certs": [("round_id", "staff_id", "direction")],
             "contest_entries": [("round_id", "staff_id"), ("file_uid",)]}
     NAMES = {("round_id", "staff_id"): "contest_one_per_week", ("file_uid",): "contest_file_once"}
     DEFAULTS = {"contest_rounds": dict(status="qabul", overdue=False, remind_key=None, nudge_key=None, ads=None, prize_1=None,
                                        prize_2=None, boss_at=None, admin_at=None),
-                "contest_entries": dict(group_msg=None, score=None, scored_at=None)}
+                "contest_entries": dict(group_msg=None, score=None, scored_at=None), "contest_certs": dict(sent_at=None)}
 
     def __init__(self):
         self.ids = itertools.count(1)
@@ -142,6 +143,7 @@ class World:
         for k, v in {"kv_get": get_cfg, "kv_set": set_cfg, "staff_ids": ids, "active_staff": active, "totals": totals}.items():
             mp.setattr(tanlov, k, v)
         mp.setattr(tanlov.content, "get", text)
+        mp.setenv("PUBLIC_URL", "https://misol.uz")
 
         async def menu(_bot):
             pass
@@ -267,12 +269,12 @@ def test_full_week(w):
         assert w.round()["status"] == "natija"
         assert [d.day for d in w.ad_range] == [4, 10]                             # dushanba–yakshanba
         for uid in (AZIZ, BOBUR):
-            assert "9/10 ball" in to(log, uid) and "eng yaxshi ish" in to(log, uid) and "9 ta" in to(log, uid)
+            assert "9/10 ball" in to(log, uid) and "Creator yo'nalishi g'olibi" in to(log, uid) and "9 ta" in to(log, uid)
         assert "so'm" not in to(log, AZIZ) and "Bobur" not in to(log, AZIZ)       # summa va boshqalar aytilmaydi
         assert "4/10 ball" in to(log, ADMIN)
         assert not to(log, VALI)
         assert "so'm" not in to(log, CHAT) and to(log, CHAT).count("🥇") == 2 and "🥉" in to(log, CHAT)
-        assert to(log, BOSS).count("<b>50 000 so'm</b> (1-yo'nalish 30 000 + 2-yo'nalish 20 000)") == 2
+        assert to(log, BOSS).count("<b>50 000 so'm</b> (Creator 30 000 + Screenshot 20 000)") == 2
         assert "t.me/c/1234567890/" in to(log, CHAT)
 
         assert not await w.tick(11, 9, 35)
@@ -333,7 +335,7 @@ def test_overdue_and_extension(w):
         w.go(11, 23)
         await w.score(w.entry(VALI), 8)
         assert w.round()["status"] == "baholash"                                  # kechasi xabar yuborilmaydi
-        assert "g'olibsiz" in to(await w.tick(12, 8), VALI) and w.round()["status"] == "natija"
+        assert "g'olibisiz" in to(await w.tick(12, 8), VALI) and w.round()["status"] == "natija"
     run(go())
 
 
@@ -587,4 +589,64 @@ def test_panel_data(w):
         assert (v["entry"], v["place"], v["sum"]) == (None, None, 0)
         assert f"/c/{str(old_chat)[4:]}/" in a["url"]
         assert d["people"][0]["name"] == "Aziz" and d["people"][0]["sum"] == 80000
+    run(go())
+
+
+def test_certificates(w, monkeypatch):
+    """Hafta yakunlangach: har g'oliblikka bitta sertifikat, bazada saqlanadi, summa va ball yozilmaydi, qayta yuborsa ko'paymaydi."""
+    drawn = []
+    real = tanlov.cert.render
+    monkeypatch.setattr(tanlov.cert, "render", lambda *a: drawn.append(a) or real(*a))
+
+    def photos(log):
+        return [(m.chat_id, m.caption) for n, m in log if n == "SendPhoto"]
+
+    async def go():
+        await w.submit(AZIZ)
+        await w.score(w.entry(AZIZ), 9)
+        await w.tick(8, 8)
+        await w.tick(11, 9, 30)
+        r = w.round()["id"]
+        await w.press(BOSS, f"tn:a:{r}")
+        assert not w.db.t["contest_certs"]                                    # tasdiqqacha berilmaydi
+        w.session.blocked = {BOBUR}
+        log = list(await w.press(ADMIN, f"tn:c:{r}"))
+        got = {(c["staff_id"], c["direction"]): c for c in w.db.t["contest_certs"]}
+        assert set(got) == {(AZIZ, 1), (AZIZ, 2), (BOBUR, 2)} and len(drawn) == 3
+        assert [c for c, _ in photos(log)].count(AZIZ) == 2 and [c for c, _ in photos(log)].count(CHAT) == 3
+        assert got[AZIZ, 1]["period"] == "01.01 – 08.01.2027" and got[AZIZ, 2]["period"] == "04.01 – 10.01.2027"
+        assert got[AZIZ, 1]["image"].startswith("\\xffd8") and drawn[0][1] == f"https://misol.uz/certs/{got[AZIZ, 1]['id']}"
+        assert not any("so'm" in t or "ball" in t for _, t in photos(log))
+        assert "Yetib bormadi" in to(log, ADMIN) and "Bobur" in to(log, ADMIN).split("Yetib bormadi")[1]
+        assert got[AZIZ, 1]["sent_at"] and not got[BOBUR, 2]["sent_at"]
+
+        w.session.blocked = set()
+        assert not await w.press(BOBUR, f"tn:e:{r}")                          # tugma faqat bosh adminga
+        log = list(await w.press(ADMIN, f"tn:e:{r}"))                         # qayta yuborish: faqat yetib bormagani
+        assert [c for c, _ in photos(log)] == [BOBUR] and len(drawn) == 3 and len(w.db.t["contest_certs"]) == 3
+        assert to(await w.say(ADMIN, "/goliblar"), ADMIN).count("🎓") == 3
+        row = next(x for x in (await tanlov.panel_data())["weeks"][-1]["rows"] if x["name"] == "Aziz")
+        assert row["cert_1"] == got[AZIZ, 1]["id"] and row["cert_2"] == got[AZIZ, 2]["id"]
+    run(go())
+
+
+def test_certificate_page(w, monkeypatch):
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from web import certs
+    monkeypatch.setattr(certs, "db", w.db)
+    _id = "0f3b1c52-7a1e-4c7e-9d54-2b8a61f0c9aa"
+    w.db.t["contest_certs"] = [{"id": _id, "direction": 2, "name": "Aziz <b>", "period": "01.01 – 08.01.2027", "image": "\\xffd8ff",
+                                "created_at": "2027-01-11T10:00:00+05:00"}]
+
+    async def go():
+        app = web.Application()
+        certs.setup(app)
+        async with TestClient(TestServer(app)) as c:
+            page = await (await c.get(f"/certs/{_id}")).text()
+            assert "AZIZ" in page and "<b>" not in page and "Screenshot" in page and "Haqiqiy" in page
+            img = await c.get(f"/certs/{_id}.jpg")
+            assert img.content_type == "image/jpeg" and await img.read() == b"\xff\xd8\xff"
+            assert (await c.get(f"/certs/{_id.replace('0f', 'ff')}")).status == 404
+            assert (await c.get("/certs/")).status == 404 and (await c.get("/certs/1")).status == 404
     run(go())

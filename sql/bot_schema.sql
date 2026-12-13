@@ -543,6 +543,20 @@ create table if not exists public.contest_extensions (
   primary key (round_id, staff_id)
 );
 create index if not exists contest_extensions_staff on public.contest_extensions(staff_id);
+-- G'oliblik sertifikatlari: havolasi /certs/<id> (web/certs.py), rasmi shu yerda saqlanadi
+create table if not exists public.contest_certs (
+  id         uuid primary key,
+  round_id   bigint not null references public.contest_rounds(id) on delete cascade,
+  staff_id   bigint not null references public.staff(id),
+  direction  smallint not null check (direction in (1, 2)),   -- 1 Creator, 2 Screenshot
+  name       text not null,
+  period     text not null,
+  image      bytea not null,
+  sent_at    timestamptz,
+  created_at timestamptz not null default now(),
+  constraint contest_cert_once unique (round_id, staff_id, direction)
+);
+create index if not exists contest_certs_staff on public.contest_certs(staff_id);
 
 -- Qo'yilgan ball bazada ham o'zgarmaydi
 create or replace function public.contest_score_lock() returns trigger
@@ -560,7 +574,8 @@ create trigger contest_score_lock before update on public.contest_entries
 alter table public.contest_rounds     enable row level security;
 alter table public.contest_entries    enable row level security;
 alter table public.contest_extensions enable row level security;
-revoke all on public.contest_rounds, public.contest_entries, public.contest_extensions from anon, authenticated;
+alter table public.contest_certs      enable row level security;
+revoke all on public.contest_rounds, public.contest_entries, public.contest_extensions, public.contest_certs from anon, authenticated;
 revoke execute on function public.contest_score_lock() from public, anon, authenticated;
 
 create or replace view hisobot.tanlov as

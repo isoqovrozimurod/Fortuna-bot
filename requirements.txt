@@ -19,3 +19,6 @@ google-auth==2.35.0
 Pillow
 pypdf>=4.0
 openpyxl
+
+# Tanlov sertifikati: QR-kod
+segno==1.6.6

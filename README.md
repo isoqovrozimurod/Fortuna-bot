@@ -49,7 +49,7 @@ temp/              eski rasmlar (media omborida kalit bo'lmasa zaxira sifatida)
 - `/panel` — web panel havolasi (5 daqiqa, bir martalik). `/panel_yopish` — barcha sessiyalarni yopish.
 - `/tahrir` — kredit turlari, filiallar, telefonlar, matnlar, rasmlar, sozlamalarni bot ichida tahrirlash.
 - `/job` — vakansiyalar, `/broadcast`, `/xabar`, `/chanel`, `/reklama_reyting`, `/kassa`, `/hisobot` va boshqalar.
-- `/tanlov_sozlama` — haftalik reklama tanlovi (beta, standart holatda o'chiq). Yopiq guruhda `/tanlov_guruh` (tasdiq bosh adminning shaxsiy chatida; ulangach buyruq menyudan olinadi va qulflanadi), keyin "🧪 Sinov" yoki "🟢 Yoqish". Xodim: `/tanlov`, boshliq: `/baholash`, `/goliblar` (o'tgan g'oliblar). Natijalar panelda: "🎯 Tanlov" bo'limi.
+- `/tanlov_sozlama` — haftalik reklama tanlovi (beta, standart holatda o'chiq). Yopiq guruhda `/tanlov_guruh` (tasdiq bosh adminning shaxsiy chatida; ulangach buyruq menyudan olinadi va qulflanadi), keyin "🧪 Sinov" yoki "🟢 Yoqish". Xodim: `/tanlov`, boshliq: `/baholash`, `/goliblar` (o'tgan g'oliblar). Natijalar panelda: "🎯 Tanlov" bo'limi. Hafta yakunlangach g'oliblarga QR-kodli sertifikat beriladi (`core/cert.py`, tekshirish sahifasi `/certs/<id>` — `web/certs.py`).
 - Rasm almashtirish: kanalga `#pensiya #almashtir` izohi bilan yangi rasm joylang.
 
 ## Kalkulyator limiti

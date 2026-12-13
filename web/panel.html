@@ -365,7 +365,8 @@ const CSTAT={qabul:"s-mid",baholash:"s-mid",natija:"s-mid",elon:"s-mid",yopiq:"s
 async function Contest(){
   VIEW={};let D=null,week="",who="",q="";
   const medal=n=>n==null?"":({1:"🥇",2:"🥈",3:"🥉"}[n]||"")+" "+n;
-  const win=r=>[r.win_1?'<span class="st s-ok">🎨 Eng yaxshi ish</span>':"",r.win_2?'<span class="st s-ok">📣 Eng ko\'p reklama</span>':""].filter(Boolean).join(" ");
+  const badge=(on,id,t)=>!on?"":id?`<a class="st s-ok" href="/certs/${id}" target="_blank" rel="noopener" title="Sertifikatni ochish">${t} 🎓</a>`:`<span class="st s-ok">${t}</span>`;
+  const win=r=>[badge(r.win_1,r.cert_1,"🎨 Creator"),badge(r.win_2,r.cert_2,"📣 Screenshot")].filter(Boolean).join(" ");
   const pass=r=>(!q||r.name.toLowerCase().includes(q.toLowerCase()))&&(who===""||(who==="win"?r.win_1||r.win_2:who==="sent"?r.entry:!r.entry));
   const table=()=>{
     const weeks=D.weeks.filter(w=>!week||String(w.id)===week);let n=0,sum=0;

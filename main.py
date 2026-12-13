@@ -65,6 +65,7 @@ def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
     for func, cron in reklama.JOBS:
         sch.add_job(func, "cron", args=[bot], **cron, **opts)
     sch.add_job(download.daily_report, "cron", hour=8, minute=0, args=[bot], **opts)
+    sch.add_job(download.weekly_backup, "cron", hour=7, minute=30, args=[bot], **opts)
     return sch
 
 

@@ -589,3 +589,26 @@ join public.contest_rounds r on r.id = e.round_id
 left join public.staff s on s.id = e.staff_id
 where not r.test
 order by r.week desc, e.score desc nulls last;
+
+-- Zaxira nusxa uchun (core/backup.py): baza hajmi va barcha jadvallarning tuzilishi
+create or replace function public.backup_info() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('size', pg_catalog.pg_database_size(pg_catalog.current_database()), 'tables', (
+    select jsonb_agg(jsonb_build_object(
+      'name', c.relname,
+      'cols', (select jsonb_agg(a.attname order by a.attnum) from pg_catalog.pg_attribute a
+                where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped and a.attgenerated = ''),
+      'pk', (select jsonb_agg(a.attname order by a.attnum) from pg_catalog.pg_index i
+               join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
+              where i.indrelid = c.oid and i.indisprimary),
+      'serial', (select min(a.attname) from pg_catalog.pg_attribute a
+                  where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+                    and pg_catalog.pg_get_serial_sequence('public.' || pg_catalog.quote_ident(c.relname), a.attname) is not null),
+      'refs', (select coalesce(jsonb_agg(distinct r.relname), '[]'::jsonb) from pg_catalog.pg_constraint f
+                 join pg_catalog.pg_class r on r.oid = f.confrelid
+                where f.conrelid = c.oid and f.contype = 'f')) order by c.relname)
+    from pg_catalog.pg_class c
+   where c.relnamespace = 'public'::pg_catalog.regnamespace and c.relkind = 'r'))
+$$;
+revoke execute on function public.backup_info() from public, anon, authenticated;
+grant execute on function public.backup_info() to service_role;

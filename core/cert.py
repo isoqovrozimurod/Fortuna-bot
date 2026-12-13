@@ -5,6 +5,7 @@ Ball, screenshot soni va summa sertifikatga YOZILMAYDI: havolani olgan har kim k
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import re
 from functools import lru_cache
@@ -12,6 +13,8 @@ from pathlib import Path
 
 import segno
 from PIL import Image, ImageDraw, ImageFont
+
+from .db import db
 
 ROOT = Path(__file__).resolve().parent.parent
 W, H = 2400, 1600
@@ -101,3 +104,12 @@ def _qr(url: str) -> bytes:
     out = io.BytesIO()
     segno.make(url, error="m", micro=False).save(out, kind="png", scale=12, border=2)
     return out.getvalue()
+
+
+async def picture(c: dict, base: str, trial: bool) -> bytes:
+    """Bazadagi sertifikat rasmi; bo'sh bo'lsa (zaxiradan tiklangan) qayta chizib, saqlab qo'yadi."""
+    if len(c["image"]) > 2:
+        return bytes.fromhex(c["image"][2:])                    # bytea: "\\x..." ko'rinishida
+    body = await asyncio.to_thread(render, c["id"], f"{base}/certs/{c['id']}", c["name"], c["period"], c["direction"], trial)
+    await db.update("contest_certs", {"image": "\\x" + body.hex()}, id=f"eq.{c['id']}")
+    return body

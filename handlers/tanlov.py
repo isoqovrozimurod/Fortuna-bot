@@ -864,7 +864,7 @@ async def give_certs(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
                 url, title = f"{base}/certs/{c['id']}", DIRECTIONS[n][0]
                 who = f"{mention(uid, name)} ({title})"
                 open_ = kb([Btn(text="🔗 Sertifikatni ochish", url=url)]) if url.startswith("https://") else None
-                body = bytes.fromhex(c["image"][2:])
+                body = await cert.picture(c, base, bool(r["test"]))
 
                 def photo():
                     return {"kind": "photo", "file_id": BufferedInputFile(body, f"sertifikat_{title}.jpg")}

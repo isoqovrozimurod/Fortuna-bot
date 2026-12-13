@@ -49,6 +49,7 @@ temp/              eski rasmlar (media omborida kalit bo'lmasa zaxira sifatida)
 - `/panel` — web panel havolasi (5 daqiqa, bir martalik). `/panel_yopish` — barcha sessiyalarni yopish.
 - `/tahrir` — kredit turlari, filiallar, telefonlar, matnlar, rasmlar, sozlamalarni bot ichida tahrirlash.
 - `/job` — vakansiyalar, `/broadcast`, `/xabar`, `/chanel`, `/reklama_reyting`, `/kassa`, `/hisobot` va boshqalar.
+- **Baza zaxirasi** — haftada bir marta (07:30) va `/download` → "💾 Zaxira nusxa" orqali: butun baza bitta zip'da faqat bosh adminning shaxsiy chatiga keladi (`core/backup.py`). Tiklash: zip ichidagi `OQING.txt`. Baza 400 MB dan oshsa ogohlantiradi (Supabase bepul limiti 500 MB).
 - `/tanlov_sozlama` — haftalik reklama tanlovi (beta, standart holatda o'chiq). Yopiq guruhda `/tanlov_guruh` (tasdiq bosh adminning shaxsiy chatida; ulangach buyruq menyudan olinadi va qulflanadi), keyin "🧪 Sinov" yoki "🟢 Yoqish". Xodim: `/tanlov`, boshliq: `/baholash`, `/goliblar` (o'tgan g'oliblar). Natijalar panelda: "🎯 Tanlov" bo'limi. Hafta yakunlangach g'oliblarga QR-kodli sertifikat beriladi (`core/cert.py`, tekshirish sahifasi `/certs/<id>` — `web/certs.py`).
 - Rasm almashtirish: kanalga `#pensiya #almashtir` izohi bilan yangi rasm joylang.
 

@@ -4,9 +4,13 @@ Sheets o'rniga ko'rish usullari:
   1) Supabase -> Table Editor -> "hisobot" sxemasi (o'zbekcha ustunli tayyor jadvallar);
   2) /download -> "📦 Hammasi (Excel)" — har varaq formatlangan, qotirilgan sarlavha bilan;
   3) Kunlik hisobot — har kuni 08:00 da shu Excel bosh adminga keladi (shu menyuda yoqiladi).
+
+Zaxira nusxa — haftada bir marta butun baza (core/backup.py) bosh adminning shaxsiy chatiga; qo'lda ham olinadi.
 """
 from __future__ import annotations
 
+import contextlib
+import html
 import io
 import logging
 from datetime import date, datetime
@@ -15,7 +19,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
 
-from core import content
+from core import backup, content
 from core.auth import IsAdmin, is_head_admin
 from core.config import TZ, settings
 from core.db import db, kv_get, kv_set
@@ -177,6 +181,41 @@ async def daily_report(bot: Bot) -> None:
             logger.error("Kunlik hisobot yuborilmadi: %s", e)
 
 
+# ── Zaxira nusxa va baza hajmi ────────────────────────────────────────────
+def size_line(size: int) -> str:
+    mb = 1024 * 1024
+    return f"💽 Baza: {size / mb:.1f} / {backup.LIMIT // mb} MB ({size * 100 // backup.LIMIT}%)".replace(".", ",")
+
+
+async def send_backup(bot: Bot) -> None:
+    """Faqat bosh adminning shaxsiy chatiga: ichida telefon raqamlari bor."""
+    data, info = await backup.make()
+    rows = sum(info["rows"].values())
+    await bot.send_document(settings.admin_id, BufferedInputFile(data, filename=f"fortuna_zaxira_{datetime.now(TZ):%Y-%m-%d}.zip"),
+                            caption=f"💾 <b>Baza zaxirasi</b>\n📚 {len(info['rows'])} ta jadval, {rows} ta yozuv\n{size_line(info['size'])}\n\n"
+                                    "🔒 Ichida telefon raqamlari bor, hech kimga yubormang. Tiklash tartibi: OQING.txt")
+    await kv_set("backup_last", datetime.now(TZ).date().isoformat())
+    if info["size"] >= backup.WARN:
+        await bot.send_message(settings.admin_id, f"⚠️ <b>Baza to'lib boryapti</b>\n{size_line(info['size'])}\n\n"
+                               "Limitdan oshsa, yangi ma'lumotlar yozilmay qoladi. Eski sertifikat rasmlarini tozalash "
+                               "yoki Supabase'da pullik tarifga o'tish kerak.")
+
+
+async def weekly_backup(bot: Bot) -> None:
+    """Scheduler: har kuni 07:30 tekshiradi, oxirgisidan 7 kun o'tgan bo'lsa yuboradi (o'tkazib yuborilsa — ertasiga)."""
+    if not settings.admin_id:
+        return
+    last = await kv_get("backup_last")
+    if last and (datetime.now(TZ).date() - date.fromisoformat(last)).days < 7:
+        return
+    try:
+        await send_backup(bot)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("Zaxira yuborilmadi")
+        with contextlib.suppress(Exception):
+            await bot.send_message(settings.admin_id, f"⚠️ Baza zaxirasi tayyorlanmadi, ertaga yana urinaman.\n<code>{html.escape(str(e))[:300]}</code>")
+
+
 async def menu_kb(user_id: int) -> InlineKeyboardMarkup:
     rows = [[Btn(text=label, callback_data=f"dl_{k}")] for k, (label, _) in SHEETS.items()]
     rows.append([Btn(text="📦 Hammasi (bitta Excel)", callback_data="dl_all")])
@@ -184,6 +223,7 @@ async def menu_kb(user_id: int) -> InlineKeyboardMarkup:
         on = await kv_get("daily_report", False)
         rows.append([Btn(text=f"🗓 Kunlik hisobot (08:00): {'✅ yoqilgan' if on else '▫️ o‘chiq'}",
                          callback_data="dl_daily")])
+        rows.append([Btn(text="💾 Zaxira nusxa (butun baza)", callback_data="dl_backup")])
     rows.append([Btn(text="✖️ Yopish", callback_data="dl_close")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -206,6 +246,16 @@ async def cb_download(call: CallbackQuery, bot: Bot):
         await kv_set("daily_report", not await kv_get("daily_report", False))
         await call.answer("✅ Saqlandi")
         return await call.message.edit_reply_markup(reply_markup=await menu_kb(call.from_user.id))
+    if key == "backup":
+        if not is_head_admin(call.from_user.id):
+            return await call.answer("⛔ Faqat bosh admin", show_alert=True)
+        await call.answer("⏳ Zaxira tayyorlanmoqda, shaxsiy chatingizga yuboriladi")
+        try:
+            await send_backup(bot)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Zaxira yuborilmadi")
+            await call.message.answer(f"❌ Zaxira tayyorlanmadi: <code>{html.escape(str(e))[:300]}</code>")
+        return
     keys = list(SHEETS) if key == "all" else [key] if key in SHEETS else []
     if not keys:
         return await call.answer("❌ Topilmadi", show_alert=True)

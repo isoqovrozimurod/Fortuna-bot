@@ -11,9 +11,10 @@ from datetime import datetime
 
 from aiohttp import web
 
-from core.cert import DIRECTIONS, clean_name
+from core.cert import DIRECTIONS, clean_name, picture
 from core.config import TZ
 from core.db import DBError, db
+from web.panel import public_url
 
 logger = logging.getLogger(__name__)
 HEADERS = {"X-Robots-Tag": "noindex, nofollow", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
@@ -64,12 +65,13 @@ async def page(request: web.Request) -> web.Response:
 
 async def image(request: web.Request) -> web.Response:
     try:
-        c = await _find(request, "image")
+        c = await _find(request, "id,name,period,direction,image,contest_rounds(test)")
+        if not c:
+            return web.Response(status=404, headers=HEADERS)
+        body = await picture(c, public_url(), bool((c.get("contest_rounds") or {}).get("test")))
     except DBError:
         return web.Response(status=503, headers=HEADERS)
-    if not c:
-        return web.Response(status=404, headers=HEADERS)
-    return web.Response(body=bytes.fromhex(c["image"][2:]), content_type="image/jpeg",     # bytea: "\\x..." ko'rinishida
+    return web.Response(body=body, content_type="image/jpeg",
                         headers={**HEADERS, "Cache-Control": "private, max-age=86400"})
 
 

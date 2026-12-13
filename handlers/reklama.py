@@ -106,14 +106,8 @@ async def send_long(bot: Bot, chat_id: int, text: str) -> None:
 
 
 async def report(bot: Bot, text: str, chat_id: int = 0) -> None:
-    """Guruh hisoboti: oxirida boshliq belgilanadi — unga bildirishnoma boradi va u ko'radi."""
+    """Guruhga (yoki chat_id ga) hisobot yuboradi; xato bo'lsa faqat jurnalga yozadi."""
     chat_id = chat_id or settings.group_id
-    if boss := settings.kassa_boss_id:
-        name = "Boshliq"
-        with contextlib.suppress(DBError):
-            rows = await db.select("staff", select="first_name,last_name", id=f"eq.{boss}")
-            name = name_of(rows[0]) if rows else name
-        text += f"\n\n👔 <b>Nazorat uchun:</b> {mention(boss, name)}"
     try:
         await send_long(bot, chat_id, text)
     except Exception as e:  # noqa: BLE001
@@ -256,32 +250,39 @@ async def set_month_total(staff_id: int, month: str, total: int) -> None:
 
 
 # ── Statistika ────────────────────────────────────────────────────────────
-async def totals(d_from: date, d_to: date) -> list[dict]:
-    """Faol xodimlar va ularning [d_from, d_to] dagi jami screenshotlari, kamayish tartibida.
-    Boshliq faqat screenshot tashlagan bo'lsa chiqadi (plan=False)."""
+async def counts(d_from: date, d_to: date) -> dict[int, int]:
     rows = await db.rpc("ad_totals", {"p_from": d_from.isoformat(), "p_to": d_to.isoformat()}) or []
-    by_id = {r["staff_id"]: int(r["total"]) for r in rows}
-    out = [{"id": s["id"], "name": name_of(s), "total": by_id.get(s["id"], 0), "s": s, "plan": has_plan(s["id"])}
-           for s in await active_staff() if has_plan(s["id"]) or by_id.get(s["id"])]
+    return {r["staff_id"]: int(r["total"]) for r in rows}
+
+
+async def boss_line(d_from: date, d_to: date) -> str:
+    """Har bir hisobotga qo'shiladigan qator: boshliq belgilanadi (bildirishnoma boradi).
+    Reytingda qatnashmaydi; screenshot tashlagan bo'lsa soni shu yerda ko'rinadi."""
+    boss = settings.kassa_boss_id
+    if not boss:
+        return ""
+    name, n = "Boshliq", 0
+    with contextlib.suppress(DBError):
+        rows = await db.select("staff", select="first_name,last_name", id=f"eq.{boss}")
+        name = name_of(rows[0]) if rows else name
+        n = (await counts(d_from, d_to)).get(boss, 0)
+    return f"\n\n👔 <b>Boshliq:</b> {mention(boss, name)}" + (f" — <b>{n}</b> ta screenshot" if n else "")
+
+
+async def totals(d_from: date, d_to: date) -> list[dict]:
+    """Rejasi bor faol xodimlar va ularning [d_from, d_to] dagi jami screenshotlari, kamayish tartibida."""
+    by_id = await counts(d_from, d_to)
+    out = [{"id": s["id"], "name": name_of(s), "total": by_id.get(s["id"], 0), "s": s}
+           for s in await active_staff() if has_plan(s["id"])]
     return sorted(out, key=lambda x: -x["total"])
 
 
 async def today_rows() -> list[dict]:
-    """Bugungi holat — faqat rejasi bor xodimlar."""
     today = now().date()
-    return [{**r, "count": r["total"], "goal": target(r["s"])} for r in await totals(today, today) if r["plan"]]
-
-
-async def boss_note() -> str:
-    """Boshliq bugun screenshot tashlagan bo'lsa — alohida qator (rejaga ta'sir qilmaydi)."""
-    today = now().date()
-    return "".join(f"\n\n👔 {mention(r['id'], r['name'])} — <b>{r['total']}</b> ta (rejadan tashqari)"
-                   for r in await totals(today, today) if not r["plan"])
+    return [{**r, "count": r["total"], "goal": target(r["s"])} for r in await totals(today, today)]
 
 
 def score(u: dict, ideal: int) -> str:
-    if not u["plan"]:
-        return f"👔 <b>{u['total']}</b> ta (rejadan tashqari)"
     return f"{bar(u['total'], ideal)} <b>{u['total']}/{ideal}</b> ({int(u['total'] / ideal * 100) if ideal else 0}%)"
 
 
@@ -291,8 +292,7 @@ def stat_text(stats: list[dict], label: str, d_from: date, d_to: date) -> str:
     days = (d_to - d_from).days + 1
     ideal = days * DAILY_TARGET
     total = sum(u["total"] for u in stats)
-    plan = [u for u in stats if u["plan"]]
-    pct = int(sum(u["total"] for u in plan) / (ideal * len(plan)) * 100) if ideal and plan else 0
+    pct = int(total / (ideal * len(stats)) * 100) if ideal else 0
     lines = [f"📊 <b>{label} statistika</b>", f"📅 {d_from:%d.%m.%Y} — {d_to:%d.%m.%Y}",
              f"👥 {len(stats)} xodim | 📸 Jami: {total} ta", f"{bar(pct, 100)} {pct}%", "➖" * 10]
     medals = ["🥇", "🥈", "🥉"]
@@ -312,7 +312,7 @@ async def period_text(key: str) -> str:
     back, label = PERIODS[key]
     d_to = now().date()
     d_from = d_to - timedelta(days=back)
-    return stat_text(await totals(d_from, d_to), label, d_from, d_to)
+    return stat_text(await totals(d_from, d_to), label, d_from, d_to) + await boss_line(d_from, d_to)
 
 
 async def rating_text(d_from: date, d_to: date, title: str = "🏆 <b>REYTING</b>") -> str:
@@ -328,7 +328,7 @@ async def rating_text(d_from: date, d_to: date, title: str = "🏆 <b>REYTING</b
         if i == 3:
             lines.append("➖" * 10)
         lines.append(f"\n{head} {mention(u['id'], u['name'])}\n   {score(u, ideal)}")
-    return "\n".join(lines)
+    return "\n".join(lines) + await boss_line(d_from, d_to)
 
 
 @router.message(Command("reklama_stat"), IsAdmin())
@@ -386,10 +386,11 @@ async def check_screenshots(bot: Bot) -> None:
         lines.append("\n❌ <b>Hali bajarmadi:</b>")
         lines += [f"{i}. {row_line(r)} — {debt_note(r)}" for i, r in enumerate(debt, 1)]
         lines += ["\n" + "➖" * 10, "❗ <b>Reklama tarqatib screenshot yuborsin!</b>", f"📌 {CHANNEL_LINK}"]
-    await report(bot, "\n".join(lines))
+    boss = await boss_line(now().date(), now().date())
+    await report(bot, "\n".join(lines) + boss)
     with contextlib.suppress(Exception):
         await bot.send_message(settings.admin_id, f"📊 <b>{now():%H:%M}</b>\n{bar(pct, 100)} {pct}%\n"
-                                                  f"✅ {len(done)}  ❌ {len(debt)} / {len(rows)}")
+                                                  f"✅ {len(done)}  ❌ {len(debt)} / {len(rows)}{boss}")
 
 
 async def birthday_greetings(bot: Bot) -> None:
@@ -412,9 +413,7 @@ async def birthday_greetings(bot: Bot) -> None:
 
 PRAISE = ["Barakalla! Mas'uliyat va intizom uchun rahmat. 👏", "Ajoyib natija! Jamoa sizlar bilan faxrlanadi. 🌟",
           "Zo'r ish! Ertaga ham shu sur'atda davom eting. 💪"]
-REPRIMAND = ["Tanbeh: kunlik reja — majburiyat. Ertaga reja to'liq bajarilishi shart!",
-             "Tanbeh: bugungi vazifa bajarilmadi. Ertaga bunday holat takrorlanmasin!",
-             "Tanbeh: jamoa ishlayapti, siz esa ortda qoldingiz. Ertaga rejani to'liq yoping!"]
+REPRIMAND = "Bugungi vazifani bajarmaganlar, ertaga bunday holat takrorlanmasin!"
 
 
 def day_text(rows: list[dict]) -> str:
@@ -436,20 +435,21 @@ def day_text(rows: list[dict]) -> str:
 
 
 async def day_report(bot: Bot) -> None:
-    """Kun yakuni guruhga (taqdirlash va tanbeh bilan) hamda bosh admin shaxsiy chatiga.
-    Dam olish kunlari tanbeh yozilmaydi — faqat hisobot."""
+    """Kun yakuni guruhga (rahmat va ogohlantirish bilan) hamda bosh admin shaxsiy chatiga.
+    Dam olish kunlari ogohlantirish yozilmaydi — faqat hisobot."""
     if not settings.group_id or not (rows := await today_rows()):
         return
-    text = day_text(rows) + await boss_note()
+    text, boss = day_text(rows), await boss_line(now().date(), now().date())
     group = text + "\n\n" + "➖" * 10
     if any(r["count"] >= r["goal"] for r in rows):
         group += f"\n🏆 <i>{random.choice(PRAISE)}</i>"
     if now().weekday() < 5 and any(r["count"] < r["goal"] for r in rows):
-        group += f"\n❗ <b>{random.choice(REPRIMAND)}</b>\n📌 {CHANNEL_LINK}"
+        group += f"\n❗ <b>{REPRIMAND}</b>\n📌 {CHANNEL_LINK}"
+    text += boss
     if no_phone := [r for r in rows if not (r["s"].get("phone") or "").strip()]:
         text += "\n\n📱 <b>Telefon raqami kiritilmagan xodimlar:</b>\n" + \
                 ", ".join(mention(r["id"], r["name"]) for r in no_phone)
-    await report(bot, group)                    # xato bo'lsa ham adminga boradi
+    await report(bot, group + boss)              # xato bo'lsa ham adminga boradi
     try:
         await send_long(bot, settings.admin_id, text)
     except Exception as e:  # noqa: BLE001
@@ -531,7 +531,7 @@ async def cmd_users(msg: Message):
         f"{'✅' if r['count'] >= r['goal'] else '⚠️' if r['count'] else '❌'} <b>{html.escape(r['name'])}</b>"
         f"{' 🎂' if r['goal'] == BIRTHDAY_TARGET else ''}\n   {bar(r['count'], r['goal'])} {r['count']}/{r['goal']}"
         for r in rows[:40]]
-    sent = await msg.answer("\n".join(lines))
+    sent = await msg.answer("\n".join(lines) + await boss_line(now().date(), now().date()))
     if in_group(msg):
         with contextlib.suppress(Exception):
             await msg.delete()

@@ -80,8 +80,8 @@ def test_boss_counted_if_he_posts(ads):
     bot = FakeBot()
     asyncio.run(reklama.day_report(bot))
     text = bot.sent[0][1]
-    assert "Xodimlar: 3" in text and "rejadan tashqari" in text
-    assert text.index("Umuman") < text.index("rejadan tashqari")
+    assert "Xodimlar: 3" in text and "— <b>1</b> ta screenshot" in text
+    assert text.index("Umuman") < text.index("Boshliq")
     assert "Boshliq" in asyncio.run(reklama.period_text("stat_daily"))
 
 
@@ -112,8 +112,8 @@ def test_day_report_to_group_and_admin(ads):
     assert (g, a) == (GROUP, ADMIN)
     for text in (gt, at):
         assert text.index("Aziz") < text.index("Chala") < text.index("Bobur") < text.index("Umuman") < text.index("Vali")
-    assert "Boshliq" not in at and gt.count("Boshliq") == 1      # ro'yxatda yo'q, faqat belgilangan
-    assert "Tanbeh" in gt and any(p in gt for p in reklama.PRAISE)
+        assert text.count("👔 <b>Boshliq:</b>") == 1 and text.count(f"id={BOSS}") == 1   # ro'yxatda yo'q
+    assert "Tanbeh" not in gt and reklama.REPRIMAND in gt and reklama.REPRIMAND not in at and any(p in gt for p in reklama.PRAISE)
     assert "Telefon raqami" in at and "Telefon raqami" not in gt
 
 
@@ -122,7 +122,7 @@ def test_weekend_report_without_reprimand(ads, monkeypatch):
     bot = FakeBot()
     asyncio.run(reklama.day_report(bot))
     assert [c for c, _ in bot.sent] == [GROUP, ADMIN]
-    assert "Tanbeh" not in bot.sent[0][1] and "Umuman" in bot.sent[0][1]
+    assert reklama.REPRIMAND not in bot.sent[0][1] and "Umuman" in bot.sent[0][1]
 
 
 def test_admin_gets_report_when_group_fails(ads):
@@ -158,7 +158,7 @@ def test_weekly_rating_last_full_week(ads, monkeypatch):
     monkeypatch.setattr(reklama, "now", lambda: datetime(2026, 12, 14, 8, 30, tzinfo=reklama.TZ))
     bot = FakeBot()
     asyncio.run(reklama.weekly_rating(bot))
-    assert asked == [("2026-12-07", "2026-12-13")]
+    assert set(asked) == {("2026-12-07", "2026-12-13")}
     assert bot.sent[0][0] == GROUP and "07.12.2026 — 13.12.2026" in bot.sent[0][1]
     cron = dict(reklama.JOBS)[reklama.weekly_rating]
     t = CronTrigger(timezone=reklama.TZ, **cron).get_next_fire_time(None, datetime(2026, 12, 13, tzinfo=reklama.TZ))
@@ -171,5 +171,17 @@ def test_boss_tagged_in_every_group_report(ads, monkeypatch, job):
     monkeypatch.setattr(reklama, "now", lambda: datetime(2027, 2, 1, 10, 0, tzinfo=reklama.TZ))   # oyning 1-si, dushanba
     bot = FakeBot()
     asyncio.run(job(bot))
-    text = next(t for c, t in bot.sent if c == GROUP)
-    assert f'Nazorat uchun:</b> <a href="tg://user?id={BOSS}">Boshliq</a>' in text
+    assert GROUP in [c for c, _ in bot.sent]
+    for _, text in bot.sent:                                  # guruhga ham, adminga ham
+        assert f'Boshliq:</b> <a href="tg://user?id={BOSS}">Boshliq</a>' in text
+
+
+@pytest.mark.parametrize("posted", [0, 5])
+def test_boss_never_ranked_in_stats(ads, posted):
+    """/reklama_stat va reyting: boshliq o'rin egallamaydi, faqat o'z qatorida."""
+    if posted:
+        ads[BOSS] = posted
+    for text in (asyncio.run(reklama.period_text("stat_weekly")),
+                 asyncio.run(reklama.rating_text(datetime(2026, 12, 7).date(), datetime(2026, 12, 13).date()))):
+        assert "3 xodim" in text and text.count(f"id={BOSS}") == 1
+        assert ("ta screenshot" in text) == bool(posted)

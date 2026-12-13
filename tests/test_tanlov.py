@@ -614,7 +614,7 @@ def test_certificates(w, monkeypatch):
         got = {(c["staff_id"], c["direction"]): c for c in w.db.t["contest_certs"]}
         assert set(got) == {(AZIZ, 1), (AZIZ, 2), (BOBUR, 2)} and len(drawn) == 3
         assert [c for c, _ in photos(log)].count(AZIZ) == 2 and [c for c, _ in photos(log)].count(CHAT) == 3
-        assert got[AZIZ, 1]["period"] == "01.01 – 08.01.2027" and got[AZIZ, 2]["period"] == "04.01 – 10.01.2027"
+        assert {c["period"] for c in got.values()} == {"01.01 – 08.01.2027"}        # ikkala yo'nalishda bir xil sana
         assert got[AZIZ, 1]["image"].startswith("\\xffd8") and drawn[0][1] == f"https://misol.uz/certs/{got[AZIZ, 1]['id']}"
         assert not any("so'm" in t or "ball" in t for _, t in photos(log))
         assert "Yetib bormadi" in to(log, ADMIN) and "Bobur" in to(log, ADMIN).split("Yetib bormadi")[1]

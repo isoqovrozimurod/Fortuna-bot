@@ -851,15 +851,14 @@ async def give_certs(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
             if not base:
                 raise ValueError("servis manzili aniqlanmadi (PUBLIC_URL)")
             have = {(c["staff_id"], c["direction"]): c for c in await db.select("contest_certs", round_id=f"eq.{r['id']}")}
-            d1, d2 = ad_days(r)
-            weeks = {1: period(r), 2: f"{d1:%d.%m} – {d2:%d.%m.%Y}"}
+            week = period(r)                    # ikkala yo'nalishda bir xil sana
             for n, uid, name in [(1, e["staff_id"], e["name"]) for e in winners(rows)] + [
                     (2, a["id"], a["name"]) for a in r.get("ads") or []]:
                 c, new = have.get((uid, n)), False
                 if not c:
                     _id, new = str(uuid.uuid4()), True
-                    image = await asyncio.to_thread(cert.render, _id, f"{base}/certs/{_id}", name, weeks[n], n, bool(r["test"]))
-                    c = {"id": _id, "round_id": r["id"], "staff_id": uid, "direction": n, "name": name, "period": weeks[n],
+                    image = await asyncio.to_thread(cert.render, _id, f"{base}/certs/{_id}", name, week, n, bool(r["test"]))
+                    c = {"id": _id, "round_id": r["id"], "staff_id": uid, "direction": n, "name": name, "period": week,
                          "image": "\\x" + image.hex()}
                     await db.insert("contest_certs", c)
                 url, title = f"{base}/certs/{c['id']}", DIRECTIONS[n][0]
@@ -871,11 +870,11 @@ async def give_certs(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
                     return {"kind": "photo", "file_id": BufferedInputFile(body, f"sertifikat_{title}.jpg")}
                 if new:
                     with contextlib.suppress(Exception):
-                        await send(bot, cfg["chat"], f"🎓 <b>Sertifikat</b> · {ICON[n]} {who}\n📅 {weeks[n]}", open_, photo())
+                        await send(bot, cfg["chat"], f"🎓 <b>Sertifikat</b> · {ICON[n]} {who}\n📅 {week}", open_, photo())
                 if c.get("sent_at"):
                     continue
                 if await push(bot, cfg, uid, f"🎓 <b>Tabriklaymiz, {html.escape(name)}!</b>\n\nSiz haftalik reklama tanlovining "
-                              f"{ICON[n]} <b>{title}</b> yo'nalishida g'olib bo'ldingiz. Bu sizning sertifikatingiz.\n📅 {weeks[n]}\n\n"
+                              f"{ICON[n]} <b>{title}</b> yo'nalishida g'olib bo'ldingiz. Bu sizning sertifikatingiz.\n📅 {week}\n\n"
                               "📱 QR-kod yoki tugma orqali sertifikatning haqiqiyligini istalgan odam tekshira oladi.", open_, photo()):
                     await db.update("contest_certs", {"sent_at": now().isoformat()}, id=f"eq.{c['id']}")
                     done.append(who)

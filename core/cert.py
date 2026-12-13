@@ -31,7 +31,7 @@ def clean_name(name: str) -> str:
 
 
 def _paragraph(d: ImageDraw.ImageDraw, y: int, runs: list[tuple[str, str]], size: int) -> int:
-    """So'zma-so'z ko'chiriladigan matn; runs — (matn, rang). Ko'k bo'lak tagiga chiziladi; bo'sh joydan
+    """So'zma-so'z ko'chiriladigan matn; runs — (matn, rang). Rangli bo'lak tagiga chiziladi; bo'sh joydan
     boshlanmagan bo'lak oldingi so'zga yopishadi ("tanlovi" + "ning")."""
     font, space, x, last = _font(size), _font(size).getlength(" "), X0, ""
     parts = [(w, color, i > 0 or text[0] == " ") for text, color in runs for i, w in enumerate(text.split())]
@@ -68,7 +68,7 @@ def render(cert_id: str, url: str, name: str, period: str, direction: int, trial
     logo = _logo()
     img.paste(logo, (int((X0 + X1 - logo.width) / 2), 110))
 
-    y = _paragraph(d, 580, [(f"{period} haftasida", INK), (" G'allaorol filiali", BLUE), ("da o'tkazilgan", INK), (" Haftalik reklama tanlovi", BLUE),
+    y = _paragraph(d, 580, [(f"{period} haftasida", INK), (" G'allaorol filiali", RED), ("da o'tkazilgan", INK), (" Haftalik reklama tanlovi", BLUE),
                             (f"ning «{title}» yo'nalishida {reason}", INK)], 82)
     name, size = clean_name(name), 160
     while _font(size, True).getlength(name) > X1 - X0 and size > 60:

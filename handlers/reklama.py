@@ -443,9 +443,16 @@ async def day_report(bot: Bot) -> None:
             logger.error("Kun yakuni yuborilmadi (%s): %s", chat, e)
 
 
-async def weekly_stats(bot: Bot) -> None:
+async def weekly_rating(bot: Bot) -> None:
+    """Dushanba 08:30 — o'tgan hafta (dushanba–yakshanba) reytingi.
+    Bugun ertalab tashlangan screenshotlar kirmaydi: ular keyingi hafta hisobotida chiqadi."""
+    if not settings.group_id:
+        return
+    today = now().date()
+    d_to = today - timedelta(days=today.weekday() + 1)         # oxirgi tugagan yakshanba
+    text = await rating_text(d_to - timedelta(days=6), d_to, "🏆 <b>HAFTALIK REYTING</b>")
     with contextlib.suppress(TelegramForbiddenError):
-        await send_long(bot, settings.group_id, await period_text("stat_weekly"))
+        await send_long(bot, settings.group_id, text + f"\n\n💪 <b>Yangi haftada ham omad!</b>\n📌 {CHANNEL_LINK}")
 
 
 async def monthly_rating(bot: Bot) -> None:
@@ -462,9 +469,9 @@ async def monthly_rating(bot: Bot) -> None:
 
 # main.py shu ro'yxatni SHARED_JOBS qulfi bilan rejalashtiradi (faqat bitta bot bajaradi)
 JOBS = [
+    (weekly_rating, {"day_of_week": "mon", "hour": 8, "minute": 30}),
     (birthday_greetings, {"hour": 9, "minute": 0}),
     (monthly_rating, {"hour": 9, "minute": 5}),
-    (weekly_stats, {"day_of_week": "mon", "hour": 9, "minute": 10}),
     (check_screenshots, {"day_of_week": "mon-fri", "hour": 10, "minute": 0}),
     (check_screenshots, {"day_of_week": "mon-fri", "hour": 16, "minute": 0}),
     (day_report, {"day_of_week": "mon-fri", "hour": 18, "minute": 10}),
@@ -546,7 +553,7 @@ async def cmd_help(msg: Message):
         "/start_register — ro'yxatdan o'tish tugmasi (guruhda)\n/reklama_tekshir — hozirgi holat\n"
         "/reklama_stat — statistika\n/reklama_reyting — oylik reyting\n/reklama_users — bugungi holat\n"
         "/sync_subadmin — xodim ma'lumotlarini to'ldirish\n\n<b>Avtomatik:</b>\n🎂 09:00 tabrik · ⏰ Du–Ju 10:00, 16:00 ogohlantirish\n"
-        "🏁 Kun yakuni: Du–Ju 18:10, Sha–Ya 18:00 (guruh va bosh adminga)\n📆 Dushanba — haftalik · 🗓 Oyning 1-si — oylik reyting")
+        "🏁 Kun yakuni: Du–Ju 18:10, Sha–Ya 18:00 (guruh va bosh adminga)\n📆 Dushanba 08:30 — haftalik reyting · 🗓 Oyning 1-si — oylik reyting")
     if in_group(msg):
         with contextlib.suppress(Exception):
             await msg.delete()

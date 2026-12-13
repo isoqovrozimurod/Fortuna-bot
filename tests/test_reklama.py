@@ -141,3 +141,21 @@ def test_phone_targets_skip_recently_asked(monkeypatch):
     monkeypatch.setattr(broadcast.users, "active_ids", active)
     ids, asked = asyncio.run(broadcast.phone_targets())
     assert ids == [11] and list(asked) == ["10"]
+
+
+def test_weekly_rating_last_full_week(ads, monkeypatch):
+    """Dushanba 08:30: 7–13-dekabr olinadi, shu dushanba (14-dekabr) kirmaydi."""
+    asked = []
+
+    async def rpc(fn, args):
+        asked.append((args["p_from"], args["p_to"]))
+        return [{"staff_id": 2, "total": 14}]
+    monkeypatch.setattr(reklama.db, "rpc", rpc)
+    monkeypatch.setattr(reklama, "now", lambda: datetime(2026, 12, 14, 8, 30, tzinfo=reklama.TZ))
+    bot = FakeBot()
+    asyncio.run(reklama.weekly_rating(bot))
+    assert asked == [("2026-12-07", "2026-12-13")]
+    assert bot.sent[0][0] == GROUP and "07.12.2026 — 13.12.2026" in bot.sent[0][1]
+    cron = dict(reklama.JOBS)[reklama.weekly_rating]
+    t = CronTrigger(timezone=reklama.TZ, **cron).get_next_fire_time(None, datetime(2026, 12, 13, tzinfo=reklama.TZ))
+    assert t.strftime("%d %H:%M") == "14 08:30"

@@ -228,14 +228,14 @@ async function Ads(){
 }
 
 /* ── Umumiy jadval: ko'rish + joyida tahrirlash ── */
-const STATUS={"Faol":"s-ok","Bloklagan":"s-bad","Qisman":"s-mid","Chiqib ketdi":"s-bad","Chiqarilgan":"s-bad","Admin emas":"s-mid"};
+const STATUS={"Doimiy":"s-ok","Faol":"s-ok","Bloklagan":"s-bad","Qisman":"s-mid","Chiqib ketdi":"s-bad","Chiqarilgan":"s-bad","Admin emas":"s-mid"};
 function show(c,v){
   if(v==null||v==="")return "";
   if(c.kind==="bool")return v?"✅":"▫️";
   if(["money","int","float"].includes(c.kind))return fmtN(v);
   if(c.kind==="date")return v.split("-").reverse().join(".");
   if(/_at$|_seen$/.test(c.name))return dtm(v);
-  if(c.name==="status"&&STATUS[v])return `<span class="st ${STATUS[v]}">${esc(v)}</span>`;
+  if((c.name==="status"||c.name==="turi")&&STATUS[v])return `<span class="st ${STATUS[v]}">${esc(v)}</span>`;
   if(c.name==="username")return "@"+esc(v);
   if(c.name==="bots")return String(v).split(", ").map(x=>{const [b,st]=x.split(": ");
     return `<span style="white-space:nowrap">${esc(b)} ${st==="Faol"?"✅":"⛔"}</span>`;}).join("<br>");
@@ -269,13 +269,13 @@ async function Table(k){
     <button class="btn pri" id="save" disabled>💾 Saqlash</button><button class="btn" id="undo" disabled>Bekor</button>
     ${t.filter?`<select id="flt"><option value="">${esc(t.filter.label)}: hammasi</option>${t.filter.opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`:""}
     ${t.add?'<button class="btn" id="add">➕ Qo\'shish</button>':""}<span class="mute" id="cnt"></span></div>
-    <div class="wrap"><table><thead><tr>${hasTr?"":'<th class="num" style="min-width:44px">T/r</th>'}${t.cols.map(c=>`<th style="${c.w?"min-width:"+c.w+"px":""}">${esc(c.label)}</th>`).join("")}${t.del?"<th></th>":""}</tr></thead><tbody id="tb"></tbody></table></div>
+    <div class="wrap"><table><thead><tr>${hasTr?"":'<th class="num" style="width:44px">T/r</th>'}${t.cols.map(c=>`<th style="${c.w?"min-width:"+c.w+"px":""}">${esc(c.label)}</th>`).join("")}${t.del?"<th></th>":""}</tr></thead><tbody id="tb"></tbody></table></div>
     <div style="margin-top:10px"><button class="btn" id="more" style="display:none">Yana ko'rsatish</button></div>`;
   const render=()=>{
     $("#tb").innerHTML=rows.map((r,i)=>{const id=rid(r),p=pending[id]||{};
       return `<tr data-id="${esc(id)}">${hasTr?"":`<td class="num mute">${i+1}</td>`}${t.cols.map(c=>{const has=c.name in p,v=has?p[c.name]:r[c.name];
         return `<td class="${c.kind!=="ro"&&c.kind!=="key"?"ed":""} ${has?"dirty":""} ${["int","float","money"].includes(c.kind)||c.name==="tr"?"num":""}" data-c="${c.name}"><div class="cell">${show(c,v)}</div></td>`}).join("")}
-        ${t.del?`<td><button class="x" title="O'chirish" data-del="${esc(id)}">🗑</button></td>`:""}</tr>`}).join("");
+        ${t.del?`<td>${r._lock?'<span title="Doimiy — o\'chirilmaydi">🔒</span>':`<button class="x" title="O'chirish" data-del="${esc(id)}">🗑</button>`}</td>`:""}</tr>`}).join("");
   };
   const load=async(force)=>{
     if(!force&&(editing||VIEW.dirty()))return;

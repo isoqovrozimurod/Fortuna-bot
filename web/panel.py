@@ -193,7 +193,8 @@ TABLES: dict[str, dict] = {
                            C("checked_at", "Tekshirilgan", "ro")]},
     "sub_channels": {"label": "📡 Majburiy obuna", "pk": ["channel"], "order": "added_at.asc", "add": True,
                      "del": True, "search": ["channel"], "after": "channels",
-                     "cols": [C("channel", "Kanal (@kanal yoki -100…)", "key"), C("added_at", "Qo'shilgan", "ro")]},
+                     "cols": [C("channel", "Kanal (@kanal yoki -100…)", "key"), C("turi", "Turi", "ro"),
+                              C("added_at", "Qo'shilgan", "ro")]},
     "media": {"label": "🖼 Media", "pk": ["id"], "order": "key.asc,id.desc", "add": False, "del": True,
               "search": ["key", "caption"],
               "cols": [C("id", "№", "ro", 50), C("key", "Kalit"), C("kind", "Turi", "ro"),
@@ -313,7 +314,17 @@ async def api_rows(request: web.Request) -> web.Response:
     src = t.get("src", request.match_info["t"])
     rows = await db.select(src, order=t["order"], limit=min(int(request.query.get("limit", 200)), 1000),
                            offset=request.query.get("offset", "0"), **filters)
-    return web.json_response({"rows": rows, "total": await db.count(src, **filters)})
+    total = await db.count(src, **filters)
+    if src == "sub_channels":
+        # Doimiy kanal bazada emas, sozlamada (PERMANENT_CHANNEL) — ro'yxat boshida, o'chirib bo'lmaydi
+        perm = settings.permanent_channel
+        dup = [r for r in rows if r["channel"] == perm]
+        rows = [{**r, "turi": "Qo'shimcha"} for r in rows if r not in dup]
+        total -= len(dup)
+        if perm and q.lower() in perm.lower():
+            rows.insert(0, {"channel": perm, "turi": "Doimiy", "added_at": None, "_lock": True})
+            total += 1
+    return web.json_response({"rows": rows, "total": total})
 
 
 async def api_update(request: web.Request) -> web.Response:
@@ -331,6 +342,13 @@ async def api_create(request: web.Request) -> web.Response:
     if not t["add"]:
         raise web.HTTPForbidden()
     values = {k: v for k, v in _clean(t, await request.json(), creating=True).items() if v not in (None, "")}
+    if request.match_info["t"] == "sub_channels":
+        from handlers import subscription
+        values["channel"] = subscription.normalize(values.get("channel", ""))     # t.me/kanal -> @kanal
+        if not values["channel"]:
+            raise ValueError("Kanal noto'g'ri. Masalan: @kanal, t.me/kanal yoki -100…")
+        if values["channel"] == settings.permanent_channel:
+            raise ValueError("Bu kanal doimiy — allaqachon majburiy obunada")
     rows = await db.insert(request.match_info["t"], values, returning=True)
     await _after(t)
     return web.json_response({"row": rows[0] if rows else None})

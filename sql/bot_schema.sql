@@ -287,15 +287,17 @@ create table if not exists public.calc_quota (
 
 -- p_consume=true: bitta imkoniyatni ishlatadi (qolmagan bo'lsa -1);
 -- p_consume=false: faqat qolgan imkoniyatlar sonini qaytaradi.
-create or replace function public.calc_quota_use(p_user bigint, p_free int, p_per_ref int, p_consume boolean)
+-- Har 10 ta tasdiqlangan taklif uchun yana p_per_10 bonus. (core/referral.py quota_rows bilan bir xil hisob)
+drop function if exists public.calc_quota_use(bigint, int, int, boolean);
+create or replace function public.calc_quota_use(p_user bigint, p_free int, p_per_ref int, p_consume boolean, p_per_10 int default 5)
 returns int language plpgsql security definer set search_path = public as $$
-declare v_used int; v_bonus int; v_allowed int;
+declare v_used int; v_bonus int; v_allowed int; v_refs int; v_count int;
 begin
   insert into calc_quota (user_id) values (p_user) on conflict do nothing;
   select used, bonus into v_used, v_bonus from calc_quota where user_id = p_user for update;
-  v_allowed := p_free + v_bonus
-             + coalesce((select sum(coalesce(reward, p_per_ref)) from referrals
-                         where inviter_id = p_user and confirmed), 0);
+  select coalesce(sum(coalesce(reward, p_per_ref)), 0), count(*) into v_refs, v_count
+    from referrals where inviter_id = p_user and confirmed;
+  v_allowed := p_free + v_bonus + v_refs + (v_count / 10) * p_per_10;
   if not p_consume then return greatest(v_allowed - v_used, 0); end if;
   if v_used >= v_allowed then return -1; end if;
   update calc_quota set used = used + 1, updated_at = now() where user_id = p_user;
@@ -327,8 +329,8 @@ revoke execute on function public.ad_register(bigint, date, bigint, bigint, text
 revoke execute on function public.ad_totals(date, date) from public, anon, authenticated;
 grant execute on function public.ad_register(bigint, date, bigint, bigint, text) to service_role;
 grant execute on function public.ad_totals(date, date) to service_role;
-revoke execute on function public.calc_quota_use(bigint, int, int, boolean) from public, anon, authenticated;
-grant execute on function public.calc_quota_use(bigint, int, int, boolean) to service_role;
+revoke execute on function public.calc_quota_use(bigint, int, int, boolean, int) from public, anon, authenticated;
+grant execute on function public.calc_quota_use(bigint, int, int, boolean, int) to service_role;
 
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -460,3 +462,39 @@ left join public.bot_user_bots b on b.user_id = u.id
 group by u.id;
 revoke all on public.panel_users from anon, authenticated;
 grant select on public.panel_users to service_role;
+
+-- Panel "Kalkulyator limiti": barcha foydalanuvchilar, kim taklif qilgan, kimlarni taklif qilgan.
+-- Jami limit va qoldiq core/referral.py quota_rows da hisoblanadi (sozlamalar o'sha yerda).
+create or replace view public.panel_quota with (security_invoker = true) as
+select i.user_id,
+       nullif(trim(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')), '') as name,
+       u.username, u.phone, u.status, u.bots, u.created_at,
+       (s.id is not null) as is_staff,
+       coalesce(q.used, 0) as used, coalesce(q.bonus, 0) as bonus, q.updated_at,
+       r.inviter_id,
+       nullif(trim(coalesce(iu.first_name, '') || ' ' || coalesce(iu.last_name, '')), '') as inviter_name,
+       r.confirmed as inviter_confirmed,
+       coalesce(x.inv_count, 0) as inv_count, coalesce(x.inv_wait, 0) as inv_wait,
+       coalesce(x.ref_fixed, 0) as ref_fixed, coalesce(x.ref_null, 0) as ref_null,
+       coalesce(x.invited, '[]'::jsonb) as invited,
+       case when x.inviter_id is null then 'Yo''q' else 'Bor' end as inv_state
+from (select id as user_id from public.bot_users union select user_id from public.calc_quota) i
+left join public.panel_users u on u.id = i.user_id
+left join public.staff s on s.id = i.user_id and s.status <> 'Chiqib ketdi'
+left join public.calc_quota q on q.user_id = i.user_id
+left join public.referrals r on r.invited_id = i.user_id
+left join public.bot_users iu on iu.id = r.inviter_id
+left join (
+  select f.inviter_id,
+         count(*) filter (where f.confirmed) as inv_count,
+         count(*) filter (where not f.confirmed) as inv_wait,
+         sum(f.reward) filter (where f.confirmed) as ref_fixed,
+         count(*) filter (where f.confirmed and f.reward is null) as ref_null,
+         jsonb_agg(jsonb_build_object('id', f.invited_id,
+                     'name', nullif(trim(coalesce(b.first_name, '') || ' ' || coalesce(b.last_name, '')), ''),
+                     'username', b.username, 'phone', b.phone, 'confirmed', f.confirmed, 'at', f.created_at)
+                   order by f.created_at desc) as invited
+  from public.referrals f left join public.bot_users b on b.id = f.invited_id
+  group by f.inviter_id) x on x.inviter_id = i.user_id;
+revoke all on public.panel_quota from public, anon, authenticated;
+grant select on public.panel_quota to service_role;

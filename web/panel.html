@@ -57,6 +57,7 @@ border-radius:6px;padding:4px}td textarea{min-height:90px;min-width:260px}
 .s-ok{background:rgba(31,157,85,.18);color:var(--ok)}.s-bad{background:rgba(214,69,69,.16);color:var(--bad)}
 .s-mid{background:rgba(214,158,46,.2);color:var(--warn)}
 .bar select{padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+td .btn{padding:2px 8px;font-size:12px}
 .x{border:0;background:none;color:var(--bad);cursor:pointer;font-size:15px}
 .set{display:grid;gap:12px}.set .card textarea{width:100%;min-height:70px;font:inherit;padding:8px;border-radius:8px;
 border:1px solid var(--line);background:var(--bg);color:var(--ink)}
@@ -229,7 +230,13 @@ async function Ads(){
 
 /* ── Umumiy jadval: ko'rish + joyida tahrirlash ── */
 const STATUS={"Doimiy":"s-ok","Faol":"s-ok","Bloklagan":"s-bad","Qisman":"s-mid","Chiqib ketdi":"s-bad","Chiqarilgan":"s-bad","Admin emas":"s-mid"};
-function show(c,v){
+function show(c,v,r={}){
+  if(c.name==="inviter_id"&&"inv_count" in r)return v?`${esc(r.inviter_name||"Ismsiz")}<br><span class="mute">${v}${r.inviter_confirmed?"":" · ⏳ tasdiqlanmagan"}</span>`:"";
+  if(c.name==="inv_count")return `<b>${v}</b>${r.inv_wait?` <span class="mute">+${r.inv_wait} ⏳</span>`:""}`;
+  if(c.name==="invited")return v&&v.length?`<button class="btn" data-ppl="${r.user_id}">👥 Ro'yxat (${v.length})</button>
+    <div class="mute">${esc(v.slice(0,2).map(x=>x.name||x.id).join(", "))}${v.length>2?" …":""}</div>`:"";
+  if(c.name==="left"&&v===0)return '<span class="st s-bad">0</span>';
+  if(c.name==="role"&&v)return v==="Foydalanuvchi"?esc(v):`<span class="tag">${esc(v)}</span>`;
   if(v==null||v==="")return "";
   if(c.kind==="bool")return v?"✅":"▫️";
   if(["money","int","float"].includes(c.kind))return fmtN(v);
@@ -274,7 +281,7 @@ async function Table(k){
   const render=()=>{
     $("#tb").innerHTML=rows.map((r,i)=>{const id=rid(r),p=pending[id]||{};
       return `<tr data-id="${esc(id)}">${hasTr?"":`<td class="num mute">${i+1}</td>`}${t.cols.map(c=>{const has=c.name in p,v=has?p[c.name]:r[c.name];
-        return `<td class="${c.kind!=="ro"&&c.kind!=="key"?"ed":""} ${has?"dirty":""} ${["int","float","money"].includes(c.kind)||c.name==="tr"?"num":""}" data-c="${c.name}"><div class="cell">${show(c,v)}</div></td>`}).join("")}
+        return `<td class="${c.kind!=="ro"&&c.kind!=="key"?"ed":""} ${has?"dirty":""} ${["int","float","money"].includes(c.kind)||["tr","limit","left","inv_count"].includes(c.name)?"num":""}" data-c="${c.name}"><div class="cell">${show(c,v,r)}</div></td>`}).join("")}
         ${t.del?`<td>${r._lock?'<span title="Doimiy — o\'chirilmaydi">🔒</span>':`<button class="x" title="O'chirish" data-del="${esc(id)}">🗑</button>`}</td>`:""}</tr>`}).join("");
   };
   const load=async(force)=>{
@@ -288,6 +295,8 @@ async function Table(k){
     const del=e.target.closest("[data-del]");
     if(del){if(!confirm("Rostdan o'chirilsinmi? Bu qaytarilmaydi."))return;
       try{await api(`rows/${k}/${encodeURIComponent(del.dataset.del)}`,{method:"DELETE"});toast("🗑 O'chirildi");delete pending[del.dataset.del];upd();load(true);}catch(er){toast("❌ "+er.message);}return;}
+    const ppl=e.target.closest("[data-ppl]");
+    if(ppl)return people(rows.find(x=>String(x.user_id)===ppl.dataset.ppl));
     const td=e.target.closest("td.ed");if(!td||td.querySelector("input,textarea,select"))return;
     const id=td.parentElement.dataset.id,c=t.cols.find(x=>x.name===td.dataset.c),r=rows.find(x=>rid(x)===id);
     const cur=(pending[id]&&c.name in pending[id])?pending[id][c.name]:r[c.name];
@@ -315,6 +324,16 @@ async function Table(k){
   if(t.filter)$("#flt").onchange=e=>{fv=e.target.value;load(true).catch(er=>toast(er.message));};
   if(t.add)$("#add").onclick=()=>addForm(k,t,()=>load(true));
   await load(true).catch(e=>toast(e.message));every(30000,()=>load().catch(()=>{}));
+}
+function people(r){
+  const m=document.createElement("div");m.className="modal";
+  m.innerHTML=`<div class="card" style="width:min(820px,94vw)"><h3>👥 ${esc(r.name||r.user_id)} taklif qilganlar — ${r.inv_count} ta tasdiqlangan${r.inv_wait?`, ${r.inv_wait} ta kutilmoqda`:""}</h3>
+    <div class="wrap" style="max-height:60vh"><table><thead><tr>${["T/r","Ism familiya","Telegram ID","Username","Telefon","Holati","Sana"].map(h=>`<th>${h}</th>`).join("")}</tr></thead>
+    <tbody>${r.invited.map((x,i)=>`<tr><td class="num mute">${i+1}</td><td>${esc(x.name||"")}</td><td>${x.id}</td><td>${x.username?"@"+esc(x.username):""}</td><td>${esc(x.phone||"")}</td>
+      <td><span class="st ${x.confirmed?"s-ok":"s-mid"}">${x.confirmed?"Tasdiqlangan":"Kutilmoqda"}</span></td><td>${dtm(x.at)}</td></tr>`).join("")}</tbody></table></div>
+    <div class="bar" style="margin:14px 0 0"><button class="btn" id="no">Yopish</button></div></div>`;
+  document.body.appendChild(m);
+  m.onclick=e=>{if(e.target===m||e.target.id==="no")m.remove();};
 }
 function addForm(k,t,done){
   const cols=t.cols.filter(c=>c.kind!=="ro");

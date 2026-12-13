@@ -5,7 +5,7 @@ calculator.py dagi qattiq yozilgan CFG. Endi hammasi `products` jadvalidan
 olinadi — bosh admin /tahrir orqali o'zgartiradi yoki yangi tur qo'shadi.
 
 /kredit — erkin kalkulyator (istalgan summa/muddat/foiz). Har kimga 1 marta tekin,
-har bir taklif qilgan odami uchun +3 marta, sub_adminga +5 (core/referral.py). Adminlarga cheklovsiz.
+har bir taklif qilgan odami uchun +3 marta, sub_adminga +5, har 10 ta taklifga yana +5 (core/referral.py). Adminlarga cheklovsiz.
 /taklif — shaxsiy taklif havolasi va qolgan imkoniyatlar.
 """
 from __future__ import annotations
@@ -220,7 +220,10 @@ async def invite_text(user_id: int, left: int) -> tuple[str, InlineKeyboardMarku
         per_ref = await referral.admin_bonus()
     head = (f"🧮 Sizda <b>{left}</b> ta hisoblash imkoniyati bor." if left > 0 else
             "🧮 <b>Hisoblash imkoniyatlaringiz tugadi.</b>")
-    text = (f"{head}\n\n🎁 Har bir do'stingizni taklif qilsangiz — <b>+{per_ref}</b> imkoniyat.\n"
+    step = await referral.step_bonus()
+    tens = (f"🏆 Har {referral.STEP} ta taklif uchun yana <b>+{step}</b> bonus "
+            f"(keyingisigacha {referral.STEP - invited % referral.STEP} ta qoldi).\n" if step else "")
+    text = (f"{head}\n\n🎁 Har bir do'stingizni taklif qilsangiz — <b>+{per_ref}</b> imkoniyat.\n{tens}"
             "Do'stingiz havolangiz orqali botga kirib, raqamini tasdiqlashi kerak.\n\n"
             f"👥 Siz taklif qilganlar: <b>{invited}</b>\n🔗 Havolangiz:\n{referral.link(user_id)}")
     return text, kb

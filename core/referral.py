@@ -4,8 +4,9 @@ Qoida: har bir foydalanuvchiga 1 marta tekin; har bir taklif qilgan odami uchun 
 Adminlar uchun cheklov yo'q, taklif qilish ixtiyoriy. Admin havolasi orqali kelgan
 foydalanuvchiga esa +5 bonus beriladi (calc_admin_ref).
 Sub_adminlar (faol xodimlar) har bir taklifi uchun +3 o'rniga +5 oladi (calc_admin_ref).
+Har 10 ta tasdiqlangan taklif uchun hammaga yana +5 bonus (calc_per_10).
 Raqamlar bosh admin tomonidan /tahrir yoki web paneldagi Sozlamalardan o'zgartiriladi
-(calc_free, calc_per_ref, calc_admin_ref).
+(calc_free, calc_per_ref, calc_admin_ref, calc_per_10).
 
 Taklif qachon hisoblanadi: yangi odam https://t.me/<bot>?start=ref_<id> havolasi
 orqali kirib, telefon raqamini tasdiqlaganda (soxta akkauntlar bilan aldashning oldini oladi).
@@ -26,6 +27,7 @@ from .db import DBError, db
 
 logger = logging.getLogger(__name__)
 PREFIX = "ref_"
+STEP = 10                  # har nechta taklifga calc_per_10 bonusi beriladi (SQL: calc_quota_use)
 
 
 def link(user_id: int) -> str:
@@ -70,6 +72,13 @@ async def admin_bonus() -> int:
         return 5
 
 
+async def step_bonus() -> int:
+    try:
+        return max(int(str(await content.get("calc_per_10")).strip()), 0)
+    except ValueError:
+        return 5
+
+
 async def add_bonus(user_id: int, n: int) -> None:
     rows = await db.select("calc_quota", select="bonus", user_id=f"eq.{user_id}")
     await db.upsert("calc_quota", {"user_id": user_id, "bonus": (rows[0]["bonus"] if rows else 0) + n},
@@ -107,17 +116,19 @@ async def confirm(bot: Bot, user: User) -> None:
         per_ref = await admin_bonus()
         with contextlib.suppress(DBError):
             await db.update("referrals", {"reward": per_ref}, invited_id=f"eq.{user.id}")
-    left = await remaining(inviter)
+    left, count, step = await remaining(inviter), await invited_count(inviter), await step_bonus()
+    extra = (f"\n🏆 Siz <b>{count}</b> ta odam taklif qildingiz — yana <b>+{step}</b> bonus!"
+             if step and count and count % STEP == 0 else "")
     with contextlib.suppress(Exception):
         await bot.send_message(inviter, f"🎉 Siz taklif qilgan <b>{html.escape(user.full_name)}</b> botga qo'shildi!\n"
-                                        f"🧮 Kalkulyatorga <b>+{per_ref}</b> imkoniyat qo'shildi. "
+                                        f"🧮 Kalkulyatorga <b>+{per_ref}</b> imkoniyat qo'shildi.{extra}\n"
                                         f"Hozir: <b>{left}</b> ta.\n\nHisoblash: /kredit")
 
 
 async def remaining(user_id: int) -> int:
     free, per_ref = await limits()
     return int(await db.rpc("calc_quota_use", {"p_user": user_id, "p_free": free, "p_per_ref": per_ref,
-                                               "p_consume": False}))
+                                               "p_consume": False, "p_per_10": await step_bonus()}))
 
 
 async def consume(user_id: int) -> int:
@@ -128,10 +139,29 @@ async def consume(user_id: int) -> int:
     free, per_ref = await limits()
     try:
         return int(await db.rpc("calc_quota_use", {"p_user": user_id, "p_free": free, "p_per_ref": per_ref,
-                                                   "p_consume": True}))
+                                                   "p_consume": True, "p_per_10": await step_bonus()}))
     except DBError as e:
         logger.error("Kalkulyator limiti tekshirilmadi (%s): %s", user_id, e)
         return 10 ** 6
+
+
+async def quota_rows(rows: list[dict]) -> list[dict]:
+    """Panel uchun: panel_quota qatorlariga toifa, jami limit, tarkibi va qoldiqni qo'shadi.
+    Hisob calc_quota_use (SQL) bilan bir xil bo'lishi shart."""
+    (free, per_ref), step = await limits(), await step_bonus()
+    for r in rows:
+        r["role"] = "Admin" if is_admin(r["user_id"]) else "Xodim" if r["is_staff"] else "Foydalanuvchi"
+        if not r["used"]:
+            r["updated_at"] = None               # qator faqat ochilgan, hali hisoblamagan
+        if is_admin(r["user_id"]):
+            r.update(limit="♾ cheksiz", left="♾ cheksiz", parts="")
+            continue
+        refs = int(r["ref_fixed"]) + r["ref_null"] * per_ref
+        tens = r["inv_count"] // STEP * step
+        total = free + refs + tens + r["bonus"]
+        r.update(limit=total, left=max(total - r["used"], 0),
+                 parts=f"{free} tekin + {refs} taklif + {tens} ({STEP} talik) + {r['bonus']} admin")
+    return rows
 
 
 async def invited_count(user_id: int) -> int:

@@ -39,6 +39,7 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     "calc_free": ("Kalkulyator: tekin imkoniyatlar soni", "1", "int"),
     "calc_per_ref": ("Kalkulyator: har bir taklif uchun imkoniyat", "3", "int"),
     "calc_admin_ref": ("Kalkulyator: admin havolasi bilan kelganga va sub_admin taklifi uchun bonus", "5", "int"),
+    "calc_per_10": ("Kalkulyator: har 10 ta taklif uchun qo'shimcha bonus", "5", "int"),
     "credit_intro": ("\"Kredit turlari\" sarlavhasi", "💸 <b>Kreditni quyidagi shaxslar olishlari mumkin:</b>", "text"),
 }
 

@@ -22,7 +22,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from core import content
+from core import content, referral
 from core.auth import staff_ids
 from core.config import TZ, settings
 from core.db import DBError, db, kv_get, kv_set
@@ -200,10 +200,19 @@ TABLES: dict[str, dict] = {
               "cols": [C("id", "№", "ro", 50), C("key", "Kalit"), C("kind", "Turi", "ro"),
                        C("message_id", "Post", "ro"), C("caption", "Izoh", "long"), C("active", "Faol", "bool"),
                        C("created_at", "Qo'shilgan", "ro")]},
-    "calc_quota": {"label": "🧮 Kalkulyator limiti", "pk": ["user_id"], "order": "updated_at.desc", "add": True,
-                   "del": True, "search": [],
-                   "cols": [C("user_id", "Telegram ID", "key"), C("used", "Ishlatgan", "int"),
-                            C("bonus", "Qo'shimcha (admin)", "int"), C("updated_at", "Oxirgi", "ro")]},
+    # O'qish panel_quota ko'rinishidan (barcha foydalanuvchilar), yozish calc_quota jadvaliga.
+    "calc_quota": {"label": "🧮 Kalkulyator limiti", "pk": ["user_id"], "src": "panel_quota", "add": False, "del": False,
+                   "order": "inv_count.desc,inv_wait.desc,used.desc,updated_at.desc.nullslast,created_at.desc,user_id.asc",
+                   "search": ["name", "username", "phone", "inviter_name"],
+                   "filter": {"col": "inv_state", "label": "Takliflari", "opts": ["Bor", "Yo'q"]},
+                   "cols": [C("user_id", "Telegram ID", "ro"), C("name", "Ism familiya", "ro"),
+                            C("username", "Username", "ro"), C("phone", "Telefon", "ro"), C("role", "Toifa", "ro"),
+                            C("status", "Holati", "ro"), C("limit", "Limit (jami)", "ro"), C("used", "Ishlatgan", "int"),
+                            C("left", "Qolgan", "ro"), C("bonus", "Qo'shimcha (admin)", "int"),
+                            C("inviter_id", "Kim taklif qilgan", "ro", 150),
+                            C("inv_count", "Takliflar soni", "ro"), C("invited", "Kimlarni taklif qilgan", "ro", 190),
+                            C("parts", "Limit tarkibi", "ro", 200),
+                            C("updated_at", "Oxirgi hisoblash", "ro"), C("created_at", "Botga qo'shilgan", "ro")]},
     "referrals": {"label": "🤝 Takliflar", "pk": ["invited_id"], "order": "created_at.desc", "add": False,
                   "del": True, "search": [],
                   "cols": [C("inviter_id", "Taklif qilgan", "ro"), C("invited_id", "Taklif qilingan", "ro"),
@@ -315,6 +324,8 @@ async def api_rows(request: web.Request) -> web.Response:
     rows = await db.select(src, order=t["order"], limit=min(int(request.query.get("limit", 200)), 1000),
                            offset=request.query.get("offset", "0"), **filters)
     total = await db.count(src, **filters)
+    if src == "panel_quota":
+        rows = await referral.quota_rows(rows)
     if src == "sub_channels":
         # Doimiy kanal bazada emas, sozlamada (PERMANENT_CHANNEL) — ro'yxat boshida, o'chirib bo'lmaydi
         perm = settings.permanent_channel
@@ -332,6 +343,13 @@ async def api_update(request: web.Request) -> web.Response:
     values = _clean(t, await request.json())
     if not values:
         raise ValueError("O'zgarish yo'q")
+    if request.match_info["t"] == "calc_quota":         # hali /kredit ochmagan odamda qator yo'q — yaratiladi
+        values = {k: v or 0 for k, v in values.items()}
+        if values.get("used", 0) < 0:
+            raise ValueError("Ishlatgan soni 0 dan kichik bo'lmasin")
+        rows = await db.upsert("calc_quota", {"user_id": int(request.match_info["id"]), **values},
+                               on_conflict="user_id", returning=True)
+        return web.json_response({"row": rows[0] if rows else None})
     rows = await db.update(request.match_info["t"], values, returning=True, **_pk_filters(t, request.match_info["id"]))
     await _after(t)
     return web.json_response({"row": rows[0] if rows else None})

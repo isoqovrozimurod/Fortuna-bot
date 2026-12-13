@@ -68,7 +68,7 @@ def render(cert_id: str, url: str, name: str, period: str, direction: int, trial
     logo = _logo()
     img.paste(logo, (int((X0 + X1 - logo.width) / 2), 110))
 
-    y = _paragraph(d, 580, [(f"{period} haftasida", INK), (" G'allaorol filiali", RED), ("da o'tkazilgan", INK), (" Haftalik reklama tanlovi", BLUE),
+    y = _paragraph(d, 580, [(f"{period} haftasida", INK), (" G'allaorol filiali", BLUE), ("da o'tkazilgan", INK), (" Haftalik reklama tanlovi", BLUE),
                             (f"ning «{title}» yo'nalishida {reason}", INK)], 82)
     name, size = clean_name(name), 160
     while _font(size, True).getlength(name) > X1 - X0 and size > 60:

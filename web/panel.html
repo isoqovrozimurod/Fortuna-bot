@@ -25,6 +25,10 @@ position:sticky;top:44px;z-index:19}
 nav button{border:0;background:none;color:var(--mute);padding:8px 12px;border-radius:8px;cursor:pointer;white-space:nowrap;font:inherit}
 nav button.on{background:var(--sel);color:var(--acc);font-weight:600}
 main{padding:16px;max-width:100%}main a{color:var(--acc2)}
+.wk{display:none}
+@media (max-width:700px){header{flex-wrap:nowrap;padding:8px 12px;gap:8px}header h1{flex:1;font-size:13px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header .sp{display:none}header .live{font-size:11px;white-space:nowrap}header .btn{padding:5px 10px}
+.wkc{display:none}.wk{display:block;font-weight:400;white-space:nowrap}td.stick{max-width:150px}}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer;font:inherit}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.red{color:var(--bad)}
 .btn:disabled{opacity:.45;cursor:default}
@@ -106,6 +110,9 @@ $("#logout").onclick=async()=>{await api("logout",{method:"POST"}).catch(()=>{})
   $("#lock").style.display="flex";};
 function stamp(){$("#upd").textContent="yangilandi "+new Date().toLocaleTimeString("uz");}
 
+// Menyu sarlavha balandligiga qarab turadi: telefonda uning ostida qolib ketmasin
+new ResizeObserver(()=>{$("#nav").style.top=Math.floor($("header").getBoundingClientRect().height)+"px";}).observe($("header"));
+
 let META=null, VIEW=null, timer=null;
 const TABS=[["dash","📊 Bosh sahifa"],["ads","📸 Reklama"],["contest","🎯 Tanlov"]];
 function every(ms,fn){clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)fn();},ms);}
@@ -122,6 +129,7 @@ window.addEventListener("hashchange",()=>{const k=location.hash.slice(1);if(k&&k
 function go(k){
   if(VIEW&&VIEW.dirty&&VIEW.dirty()&&!confirm("Saqlanmagan o'zgarishlar bor. Tashlab ketilsinmi?")){location.hash=CUR;return;}
   CUR=k;location.hash=k;document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.k===k));
+  const on=$("nav button.on");if(on)$("#nav").scrollLeft=on.offsetLeft-$("#nav").clientWidth/2+on.offsetWidth/2;
   clearInterval(timer);VIEW=null;$("#main").innerHTML='<p class="mute">Yuklanmoqda…</p>';
   ({dash:Dash,ads:Ads,contest:Contest,settings:Settings}[k]||Table)(k);
 }
@@ -362,16 +370,16 @@ async function Contest(){
   const table=()=>{
     const weeks=D.weeks.filter(w=>!week||String(w.id)===week);let n=0,sum=0;
     const body=weeks.map(w=>w.rows.filter(pass).map(r=>{n++;sum+=r.sum;return `<tr>
-      <td class="stick">${esc(w.period)}</td><td><b>${esc(r.name)}</b></td>
+      <td class="wkc">${esc(w.period)}</td><td class="stick"><b>${esc(r.name)}</b><span class="wk mute">${esc(w.period)}</span></td>
       <td>${r.entry?(r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">№${r.entry}</a>`:"№"+r.entry)+" "+esc(r.kind):'<span class="mute">yubormagan</span>'}</td>
       <td>${dtm(r.sent_at)}</td><td class="num"><b>${r.score??(r.entry?'<span class="mute">baholanmagan</span>':"")}</b></td>
       <td class="num">${medal(r.place)}</td><td class="num">${r.shots||""}</td><td class="num">${medal(r.shots_place)}</td>
       <td>${win(r)}</td><td class="num"><b>${r.sum?fmtN(r.sum):""}</b></td>
       <td><span class="st ${CSTAT[w.status]}">${esc(w.label)}</span></td></tr>`;}).join("")).join("");
-    $("#ct").innerHTML=`<table><thead><tr><th class="stick">Hafta</th>${["Xodim","Ish","Yuborilgan"].map(x=>`<th>${x}</th>`).join("")}
+    $("#ct").innerHTML=`<table><thead><tr><th class="wkc">Hafta</th><th class="stick">Xodim</th>${["Ish","Yuborilgan"].map(x=>`<th>${x}</th>`).join("")}
       ${["Ball (1–10)","O'rin","Screenshot","Reklama o'rni"].map(x=>`<th class="num">${x}</th>`).join("")}<th>G'oliblik</th><th class="num">Yutgan summa, so'm</th><th>Hafta holati</th></tr></thead>
       <tbody>${body||'<tr><td colspan="11" class="mute">Mos yozuv yo\'q</td></tr>'}
-      ${n?`<tr><td class="stick"><b>Jami</b></td><td colspan="8" class="mute">${n} ta yozuv</td><td class="num"><b>${fmtN(sum)}</b></td><td></td></tr>`:""}</tbody></table>`;
+      ${n?`<tr><td class="wkc"></td><td class="stick"><b>Jami</b></td><td colspan="7" class="mute">${n} ta yozuv</td><td class="num"><b>${fmtN(sum)}</b></td><td></td></tr>`:""}</tbody></table>`;
   };
   const load=async()=>{
     D=await api("contest");stamp();
@@ -382,9 +390,9 @@ async function Contest(){
     $("#main").innerHTML=`<div class="kpis"><div class="kpi"><b>${D.weeks.length}</b><span>Hafta · holati: ${mode}</span></div>
       <div class="kpi"><b>${works}</b><span>Yuborilgan ish</span></div>
       <div class="kpi"><b>${fmtN(money)}</b><span>Yutilgan summa, so'm</span></div></div>
-      ${D.weeks.length?`<div class="card"><h3>🏅 Xodimlar bo'yicha umumiy natija</h3><div class="wrap" style="max-height:320px"><table><thead><tr><th class="num">T/r</th><th>Xodim</th>
+      ${D.weeks.length?`<div class="card"><h3>🏅 Xodimlar bo'yicha umumiy natija</h3><div class="wrap" style="max-height:320px"><table><thead><tr><th class="num">T/r</th><th class="stick">Xodim</th>
       ${["Yuborgan ishi","O'rtacha ball","Jami ball","🎨 1-yo'nalish g'olibi","📣 2-yo'nalish g'olibi","Yutgan summa, so'm"].map(x=>`<th class="num">${x}</th>`).join("")}</tr></thead>
-      <tbody>${D.people.map((p,i)=>`<tr><td class="num mute">${i+1}</td><td><b>${esc(p.name)}</b></td><td class="num">${p.sent||""}</td><td class="num">${p.scored?(p.points/p.scored).toFixed(1):""}</td>
+      <tbody>${D.people.map((p,i)=>`<tr><td class="num mute">${i+1}</td><td class="stick"><b>${esc(p.name)}</b></td><td class="num">${p.sent||""}</td><td class="num">${p.scored?(p.points/p.scored).toFixed(1):""}</td>
       <td class="num">${p.points||""}</td><td class="num">${p.win_1?p.win_1+" marta":""}</td><td class="num">${p.win_2?p.win_2+" marta":""}</td><td class="num"><b>${p.sum?fmtN(p.sum):""}</b></td></tr>`).join("")}</tbody></table></div></div>
       <div class="bar"><select id="cw"><option value="">Barcha haftalar</option>${D.weeks.map(w=>`<option value="${w.id}" ${String(w.id)===week?"selected":""}>${esc(w.period)}</option>`).join("")}</select>
       <select id="cf">${[["","Barcha xodimlar"],["win","🏆 G'oliblar"],["sent","Ish yuborganlar"],["none","Yubormaganlar"]].map(([v,l])=>`<option value="${v}" ${v===who?"selected":""}>${l}</option>`).join("")}</select>

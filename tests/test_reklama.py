@@ -208,3 +208,44 @@ def test_no_medal_for_zero(ads):
     for text in (asyncio.run(reklama.period_text("stat_weekly")),
                  asyncio.run(reklama.rating_text(datetime(2026, 12, 7).date(), datetime(2026, 12, 13).date()))):
         assert not any(m in text for m in "🥇🥈🥉")
+
+
+def test_archived_month_grid(monkeypatch):
+    """Faqat jami saqlangan oy kunlarga yoyilmaydi (0 va qizil bo'lib ko'rinmasin); kunlik soni bor oy — yoyiladi."""
+    tables = {"staff": [{**staff(2, "Aziz"), "joined_at": "2026-01-01"}, {**staff(3, "Bobur"), "joined_at": "2026-01-02"}],
+              "ad_counts": [{"staff_id": 2, "day": "2026-12-02", "count": 4}],
+              "ad_monthly_archive": [{"staff_id": 2, "month": "2026-10-01", "total": 90}]}
+    saved = []
+
+    async def select_all(table, **_):
+        return tables[table]
+
+    async def select(table, month="", **_):
+        return [r for r in tables[table] if f"eq.{r['month']}" == month]
+
+    async def upsert(table, row, **_):
+        saved.append((table, row["day"], row["count"]))
+    monkeypatch.setattr(reklama.db, "select_all", select_all)
+    monkeypatch.setattr(reklama.db, "select", select)
+    monkeypatch.setattr(reklama.db, "upsert", upsert)
+    monkeypatch.setattr(reklama, "now", lambda: datetime(2026, 12, 14, 9, tzinfo=reklama.TZ))
+
+    async def go():
+        old = await reklama.sheet_grid("2026-10")
+        assert old["days"] == [] and old["rows"][0]["months"]["2026-10"] == 90
+        cur = await reklama.sheet_grid("2026-12")
+        assert len(cur["days"]) == 14 and cur["rows"][0]["days"] == {"2026-12-02": 4}
+        assert len((await reklama.sheet_grid("2026-11"))["days"]) == 30      # hech narsa yozilmagan oy — odatdagidek
+        with pytest.raises(ValueError):
+            await reklama.set_day(2, datetime(2026, 10, 5).date(), 3)        # 90 o'rnini 3 bosib qo'ymasin
+        await reklama.set_day(2, datetime(2026, 12, 5).date(), 3)
+        assert saved == [("ad_counts", "2026-12-05", 3)]
+
+        # oy almashganda kunlar yo'qolmaydi: yig'iq — jami, tanlansa — kim qaysi kuni nechta
+        tables["ad_counts"] += [{"staff_id": 2, "day": "2026-12-31", "count": 3}, {"staff_id": 3, "day": "2026-12-12", "count": 2}]
+        monkeypatch.setattr(reklama, "now", lambda: datetime(2027, 2, 20, 9, tzinfo=reklama.TZ))
+        assert [r["months"]["2026-12"] for r in (await reklama.sheet_grid())["rows"]] == [7, 2]
+        dec = await reklama.sheet_grid("2026-12")
+        assert len(dec["days"]) == 31
+        assert [r["days"] for r in dec["rows"]] == [{"2026-12-02": 4, "2026-12-31": 3}, {"2026-12-12": 2}]
+    asyncio.run(go())

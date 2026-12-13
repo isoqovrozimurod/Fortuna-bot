@@ -434,9 +434,7 @@ async def api_ads(request: web.Request) -> web.Response:
         else:
             if n > 500:
                 raise ValueError("Kunlik son 0..500 oralig'ida bo'lsin")
-            day = date.fromisoformat(body["day"])
-            await db.upsert("ad_counts", {"staff_id": staff_id, "day": day.isoformat(), "count": n},
-                            on_conflict="staff_id,day")
+            await reklama.set_day(staff_id, date.fromisoformat(body["day"]), n)
         return web.json_response({"ok": True})
     return web.json_response(await reklama.sheet_grid(request.query.get("month") or None))
 

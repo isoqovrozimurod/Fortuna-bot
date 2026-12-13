@@ -169,15 +169,16 @@ async function Ads(){
   VIEW={dirty:()=>cnt()>0};
   $("#main").innerHTML=`<div class="bar"><input type="month" id="m" value="${month}">
     <button class="btn pri" id="save" disabled>💾 Saqlash</button><button class="btn" id="undo" disabled>Bekor</button>
-    <span class="mute">Har qanday katakni bosib tahrirlang. Kunlar: 🟩 reja bajarilgan · 🟨 qisman · 🟥 yo'q. Tanlangan oy kunlarga yoyiladi.</span></div><div class="wrap ads" id="w"></div>`;
+    <span class="mute">Har qanday katakni bosib tahrirlang. Kunlar: 🟩 reja bajarilgan · 🟨 qisman · 🟥 yo'q. Tanlangan oy kunlarga yoyiladi.</span></div><div class="mute" id="nodays" style="margin:0 0 10px" hidden></div><div class="wrap ads" id="w"></div>`;
   const val=(r,kind,key)=>kind==="i"?(P.staff[r.id]&&key in P.staff[r.id]?P.staff[r.id][key]:r[key])
     :kind==="d"?((r.id+"|"+key) in P.days?P.days[r.id+"|"+key]:(r.days[key]||0))
     :((r.id+"|"+key) in P.months?P.months[r.id+"|"+key]:(r.months[key]||0));
   const draw=()=>{
     const d=D;let head=INFO.map(([k,l],i)=>`<th class="${i<4?"fz":""} ${k==="tr"?"num":""}">${l}</th>`).join("");
-    const cols=[];
+    const cols=[],nd=$("#nodays");nd.hidden=!!d.days.length;
+    nd.textContent=d.days.length?"":`ℹ️ ${d.labels[d.month]}: kunlik sonlar saqlanmagan, faqat oylik jami bor (jadvaldagi "${d.labels[d.month]}" ustuni). Eski bot oy tugagach kunlarni bitta jamiga qo'shib yuborgan.`;
     for(const m of d.months){
-      if(m===d.month){d.days.forEach(x=>cols.push(["d",x,x.slice(8)+"."+x.slice(5,7)]));cols.push(["t",m,d.labels[m]+" (jami)"]);}
+      if(m===d.month&&d.days.length){d.days.forEach(x=>cols.push(["d",x,x.slice(8)+"."+x.slice(5,7)]));cols.push(["t",m,d.labels[m]+" (jami)"]);}
       else cols.push(["m",m,d.labels[m]]);
     }
     head+=cols.map(c=>`<th class="num">${esc(c[2])}</th>`).join("");

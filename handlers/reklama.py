@@ -207,6 +207,7 @@ async def sheet_grid(month: str | None = None) -> dict:
 
     Oy jami: shu oyda kunlik yozuv bo'lsa — kunlar yig'indisi (kunlar orqali tahrirlanadi),
     bo'lmasa — ad_monthly_archive (Sheets'dan ko'chirilgan "Mart 2026" kabi ustunlar).
+    Arxiv oyning kunlik sonlari yo'q (eski bot oy tugagach o'chirgan): u kunlarga yoyilmaydi, "days" bo'sh qaytadi.
     """
     today = now().date()
     month = month or today.strftime("%Y-%m")
@@ -225,6 +226,8 @@ async def sheet_grid(month: str | None = None) -> dict:
     months = sorted({k[1] for k in by_month} | {k[1] for k in arch} | {month, today.strftime("%Y-%m")})
     last = min(nxt - timedelta(days=1), today) if first <= today else nxt - timedelta(days=1)
     days = [(first + timedelta(days=i)).isoformat() for i in range((last - first).days + 1)]
+    if any(k[1] == month for k in arch) and not any(k[1] == month for k in by_month):
+        days = []
     rows = []
     for i, s in enumerate(staff, 1):
         sid = s["id"]
@@ -247,6 +250,14 @@ async def set_month_total(staff_id: int, month: str, total: int) -> None:
         raise ValueError("Bu oyda kunlik sonlar bor — kunlar orqali tahrirlang")
     await db.upsert("ad_monthly_archive", {"staff_id": staff_id, "month": first.isoformat(), "total": total},
                     on_conflict="staff_id,month")
+
+
+async def set_day(staff_id: int, day: date, count: int) -> None:
+    """Kunlik sonni qo'lda to'g'rilash. Arxiv oyda mumkin emas: bitta kun butun oy jamisining o'rnini bosib qo'yadi."""
+    if await db.select("ad_monthly_archive", select="total", staff_id=f"eq.{staff_id}",
+                       month=f"eq.{day.replace(day=1)}", total="gt.0", limit=1):
+        raise ValueError("Bu oyning faqat jami soni saqlangan — oylik jami orqali tahrirlang")
+    await db.upsert("ad_counts", {"staff_id": staff_id, "day": day.isoformat(), "count": count}, on_conflict="staff_id,day")
 
 
 # ── Statistika ────────────────────────────────────────────────────────────

@@ -423,14 +423,15 @@ def day_text(rows: list[dict]) -> str:
 
 
 async def day_report(bot: Bot) -> None:
-    """18:10 — guruhga (taqdirlash va tanbeh bilan) hamda bosh admin shaxsiy chatiga."""
+    """Kun yakuni guruhga (taqdirlash va tanbeh bilan) hamda bosh admin shaxsiy chatiga.
+    Dam olish kunlari tanbeh yozilmaydi — faqat hisobot."""
     if not settings.group_id or not (rows := await today_rows()):
         return
     text = day_text(rows) + await boss_note()
     group = text + "\n\n" + "➖" * 10
     if any(r["count"] >= r["goal"] for r in rows):
         group += f"\n🏆 <i>{random.choice(PRAISE)}</i>"
-    if any(r["count"] < r["goal"] for r in rows):
+    if now().weekday() < 5 and any(r["count"] < r["goal"] for r in rows):
         group += f"\n❗ <b>{random.choice(REPRIMAND)}</b>\n📌 {CHANNEL_LINK}"
     if no_phone := [r for r in rows if not (r["s"].get("phone") or "").strip()]:
         text += "\n\n📱 <b>Telefon raqami kiritilmagan xodimlar:</b>\n" + \
@@ -464,9 +465,10 @@ JOBS = [
     (birthday_greetings, {"hour": 9, "minute": 0}),
     (monthly_rating, {"hour": 9, "minute": 5}),
     (weekly_stats, {"day_of_week": "mon", "hour": 9, "minute": 10}),
-    (check_screenshots, {"hour": 10, "minute": 0}),
-    (check_screenshots, {"hour": 16, "minute": 0}),
-    (day_report, {"hour": 18, "minute": 10}),
+    (check_screenshots, {"day_of_week": "mon-fri", "hour": 10, "minute": 0}),
+    (check_screenshots, {"day_of_week": "mon-fri", "hour": 16, "minute": 0}),
+    (day_report, {"day_of_week": "mon-fri", "hour": 18, "minute": 10}),
+    (day_report, {"day_of_week": "sat,sun", "hour": 18, "minute": 0}),     # dam olish kuni faqat hisobot
 ]
 
 
@@ -543,8 +545,8 @@ async def cmd_help(msg: Message):
         f"• Har kuni kamida {DAILY_TARGET} ta, 🎂 tug'ilgan kunda {BIRTHDAY_TARGET} ta\n\n<b>Admin:</b>\n"
         "/start_register — ro'yxatdan o'tish tugmasi (guruhda)\n/reklama_tekshir — hozirgi holat\n"
         "/reklama_stat — statistika\n/reklama_reyting — oylik reyting\n/reklama_users — bugungi holat\n"
-        "/sync_subadmin — xodim ma'lumotlarini to'ldirish\n\n<b>Avtomatik:</b>\n🎂 09:00 tabrik · ⏰ 10:00, 16:00 ogohlantirish\n"
-        "🏁 18:10 kun yakuni (guruh va bosh adminga)\n📆 Dushanba — haftalik · 🗓 Oyning 1-si — oylik reyting")
+        "/sync_subadmin — xodim ma'lumotlarini to'ldirish\n\n<b>Avtomatik:</b>\n🎂 09:00 tabrik · ⏰ Du–Ju 10:00, 16:00 ogohlantirish\n"
+        "🏁 Kun yakuni: Du–Ju 18:10, Sha–Ya 18:00 (guruh va bosh adminga)\n📆 Dushanba — haftalik · 🗓 Oyning 1-si — oylik reyting")
     if in_group(msg):
         with contextlib.suppress(Exception):
             await msg.delete()

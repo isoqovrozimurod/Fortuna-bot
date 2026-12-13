@@ -3,9 +3,11 @@ import asyncio
 import os
 import sys
 from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace as NS
 
 import pytest
+from apscheduler.triggers.cron import CronTrigger
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -44,13 +46,24 @@ def ads(monkeypatch):
     monkeypatch.setattr(reklama, "settings", replace(reklama.settings, kassa_boss_id=BOSS, group_id=GROUP, admin_id=ADMIN))
     monkeypatch.setattr(reklama.db, "rpc", rpc)
     monkeypatch.setattr(reklama, "active_staff", active)
+    monkeypatch.setattr(reklama, "now", lambda: datetime(2026, 12, 14, 18, 10, tzinfo=reklama.TZ))    # dushanba
     return totals
 
 
 def test_schedule():
-    at = [(f.__name__, c["hour"], c["minute"]) for f, c in reklama.JOBS]
-    assert [x for x in at if x[0] == "check_screenshots"] == [("check_screenshots", 10, 0), ("check_screenshots", 16, 0)]
-    assert ("day_report", 18, 10) in at and not [x for x in at if x[1] == 12]
+    """Haqiqiy triggerlar: ish kuni 10:00, 16:00, 18:10; dam olish kuni faqat 18:00."""
+    def plan(day):
+        start = datetime(2026, 12, day, tzinfo=reklama.TZ)
+        out = []
+        for f, cron in reklama.JOBS:
+            if f in (reklama.check_screenshots, reklama.day_report):
+                t = CronTrigger(timezone=reklama.TZ, **cron).get_next_fire_time(None, start)
+                if t.day == day:
+                    out.append((f.__name__, t.strftime("%H:%M")))
+        return out
+    work = [("check_screenshots", "10:00"), ("check_screenshots", "16:00"), ("day_report", "18:10")]
+    assert plan(11) == plan(14) == work                      # juma, dushanba
+    assert plan(12) == plan(13) == [("day_report", "18:00")]  # shanba, yakshanba
 
 
 def test_boss_has_no_plan(ads):
@@ -98,6 +111,14 @@ def test_day_report_to_group_and_admin(ads):
         assert "Boshliq" not in text
     assert "Tanbeh" in gt and any(p in gt for p in reklama.PRAISE)
     assert "Telefon raqami" in at and "Telefon raqami" not in gt
+
+
+def test_weekend_report_without_reprimand(ads, monkeypatch):
+    monkeypatch.setattr(reklama, "now", lambda: datetime(2026, 12, 13, 18, 0, tzinfo=reklama.TZ))     # yakshanba
+    bot = FakeBot()
+    asyncio.run(reklama.day_report(bot))
+    assert [c for c, _ in bot.sent] == [GROUP, ADMIN]
+    assert "Tanbeh" not in bot.sent[0][1] and "Umuman" in bot.sent[0][1]
 
 
 def test_admin_gets_report_when_group_fails(ads):

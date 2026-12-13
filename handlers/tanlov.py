@@ -276,8 +276,7 @@ async def prize_text(r: dict, rows: list[dict]) -> str:
     if not people:
         return ""
     lines = [f"• {mention(p['id'], p['name'])} — <b>{fmt(p['sum'])} so'm</b> ({' + '.join(p['parts'])})" for p in people]
-    return (f"\n\n💰 <b>Kimga qancha (jami {fmt(sum(p['sum'] for p in people))} so'm):</b>\n" + "\n".join(lines)
-            + "\n🔒 Xodimlarga summa aytilmaydi.")
+    return (f"\n\n💰 <b>Kimga qancha (jami {fmt(sum(p['sum'] for p in people))} so'm):</b>\n" + "\n".join(lines))
 
 
 # ── /tanlov: fayl yuborish ────────────────────────────────────────────────

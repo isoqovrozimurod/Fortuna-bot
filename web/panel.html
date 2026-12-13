@@ -24,7 +24,7 @@ nav{display:flex;gap:4px;overflow-x:auto;padding:8px 12px;background:var(--card)
 position:sticky;top:44px;z-index:19}
 nav button{border:0;background:none;color:var(--mute);padding:8px 12px;border-radius:8px;cursor:pointer;white-space:nowrap;font:inherit}
 nav button.on{background:var(--sel);color:var(--acc);font-weight:600}
-main{padding:16px;max-width:100%}
+main{padding:16px;max-width:100%}main a{color:var(--acc2)}
 .btn{border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer;font:inherit}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}.btn.red{color:var(--bad)}
 .btn:disabled{opacity:.45;cursor:default}
@@ -107,7 +107,7 @@ $("#logout").onclick=async()=>{await api("logout",{method:"POST"}).catch(()=>{})
 function stamp(){$("#upd").textContent="yangilandi "+new Date().toLocaleTimeString("uz");}
 
 let META=null, VIEW=null, timer=null;
-const TABS=[["dash","📊 Bosh sahifa"],["ads","📸 Reklama"]];
+const TABS=[["dash","📊 Bosh sahifa"],["ads","📸 Reklama"],["contest","🎯 Tanlov"]];
 function every(ms,fn){clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)fn();},ms);}
 
 async function init(){
@@ -123,7 +123,7 @@ function go(k){
   if(VIEW&&VIEW.dirty&&VIEW.dirty()&&!confirm("Saqlanmagan o'zgarishlar bor. Tashlab ketilsinmi?")){location.hash=CUR;return;}
   CUR=k;location.hash=k;document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.k===k));
   clearInterval(timer);VIEW=null;$("#main").innerHTML='<p class="mute">Yuklanmoqda…</p>';
-  ({dash:Dash,ads:Ads,settings:Settings}[k]||Table)(k);
+  ({dash:Dash,ads:Ads,contest:Contest,settings:Settings}[k]||Table)(k);
 }
 window.addEventListener("beforeunload",e=>{if(VIEW&&VIEW.dirty&&VIEW.dirty()){e.preventDefault();e.returnValue="";}});
 
@@ -350,6 +350,52 @@ function addForm(k,t,done){
     try{m.querySelectorAll("[data-c]").forEach(e=>{const c=cols.find(x=>x.name===e.dataset.c);if(e.value!=="")body[c.name]=parse(c,e.value);});
       await api(`rows/${k}`,{method:"POST",body});toast("✅ Qo'shildi");m.remove();done();}catch(e){toast("❌ "+e.message);}
   };
+}
+
+/* ── Haftalik tanlov (faqat ko'rish) ─────────── */
+const CSTAT={qabul:"s-mid",baholash:"s-mid",natija:"s-mid",elon:"s-mid",yopiq:"s-ok"};
+async function Contest(){
+  VIEW={};let D=null,week="",who="",q="";
+  const medal=n=>n==null?"":({1:"🥇",2:"🥈",3:"🥉"}[n]||"")+" "+n;
+  const win=r=>[r.win_1?'<span class="st s-ok">🎨 Eng yaxshi ish</span>':"",r.win_2?'<span class="st s-ok">📣 Eng ko\'p reklama</span>':""].filter(Boolean).join(" ");
+  const pass=r=>(!q||r.name.toLowerCase().includes(q.toLowerCase()))&&(who===""||(who==="win"?r.win_1||r.win_2:who==="sent"?r.entry:!r.entry));
+  const table=()=>{
+    const weeks=D.weeks.filter(w=>!week||String(w.id)===week);let n=0,sum=0;
+    const body=weeks.map(w=>w.rows.filter(pass).map(r=>{n++;sum+=r.sum;return `<tr>
+      <td class="stick">${esc(w.period)}</td><td><b>${esc(r.name)}</b></td>
+      <td>${r.entry?(r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">№${r.entry}</a>`:"№"+r.entry)+" "+esc(r.kind):'<span class="mute">yubormagan</span>'}</td>
+      <td>${dtm(r.sent_at)}</td><td class="num"><b>${r.score??(r.entry?'<span class="mute">baholanmagan</span>':"")}</b></td>
+      <td class="num">${medal(r.place)}</td><td class="num">${r.shots||""}</td><td class="num">${medal(r.shots_place)}</td>
+      <td>${win(r)}</td><td class="num"><b>${r.sum?fmtN(r.sum):""}</b></td>
+      <td><span class="st ${CSTAT[w.status]}">${esc(w.label)}</span></td></tr>`;}).join("")).join("");
+    $("#ct").innerHTML=`<table><thead><tr><th class="stick">Hafta</th>${["Xodim","Ish","Yuborilgan"].map(x=>`<th>${x}</th>`).join("")}
+      ${["Ball (1–10)","O'rin","Screenshot","Reklama o'rni"].map(x=>`<th class="num">${x}</th>`).join("")}<th>G'oliblik</th><th class="num">Yutgan summa, so'm</th><th>Hafta holati</th></tr></thead>
+      <tbody>${body||'<tr><td colspan="11" class="mute">Mos yozuv yo\'q</td></tr>'}
+      ${n?`<tr><td class="stick"><b>Jami</b></td><td colspan="8" class="mute">${n} ta yozuv</td><td class="num"><b>${fmtN(sum)}</b></td><td></td></tr>`:""}</tbody></table>`;
+  };
+  const load=async()=>{
+    D=await api("contest");stamp();
+    const keep=document.activeElement&&document.activeElement.id==="cq";if(keep)return table();
+    const money=D.people.reduce((s,p)=>s+p.sum,0),works=D.people.reduce((s,p)=>s+p.sent,0);
+    const mode={ochiq_emas:"🔴 O'chiq",sinov:"🧪 Sinov (faqat sinov yozuvlari ko'rinmoqda)",yoniq:"🟢 Yoniq"}[D.mode];
+    const sx=$("#ct")?[$("#ct").scrollLeft,$("#ct").scrollTop]:[0,0];
+    $("#main").innerHTML=`<div class="kpis"><div class="kpi"><b>${D.weeks.length}</b><span>Hafta · holati: ${mode}</span></div>
+      <div class="kpi"><b>${works}</b><span>Yuborilgan ish</span></div>
+      <div class="kpi"><b>${fmtN(money)}</b><span>Yutilgan summa, so'm</span></div></div>
+      ${D.weeks.length?`<div class="card"><h3>🏅 Xodimlar bo'yicha umumiy natija</h3><div class="wrap" style="max-height:320px"><table><thead><tr><th class="num">T/r</th><th>Xodim</th>
+      ${["Yuborgan ishi","O'rtacha ball","Jami ball","🎨 1-yo'nalish g'olibi","📣 2-yo'nalish g'olibi","Yutgan summa, so'm"].map(x=>`<th class="num">${x}</th>`).join("")}</tr></thead>
+      <tbody>${D.people.map((p,i)=>`<tr><td class="num mute">${i+1}</td><td><b>${esc(p.name)}</b></td><td class="num">${p.sent||""}</td><td class="num">${p.scored?(p.points/p.scored).toFixed(1):""}</td>
+      <td class="num">${p.points||""}</td><td class="num">${p.win_1?p.win_1+" marta":""}</td><td class="num">${p.win_2?p.win_2+" marta":""}</td><td class="num"><b>${p.sum?fmtN(p.sum):""}</b></td></tr>`).join("")}</tbody></table></div></div>
+      <div class="bar"><select id="cw"><option value="">Barcha haftalar</option>${D.weeks.map(w=>`<option value="${w.id}" ${String(w.id)===week?"selected":""}>${esc(w.period)}</option>`).join("")}</select>
+      <select id="cf">${[["","Barcha xodimlar"],["win","🏆 G'oliblar"],["sent","Ish yuborganlar"],["none","Yubormaganlar"]].map(([v,l])=>`<option value="${v}" ${v===who?"selected":""}>${l}</option>`).join("")}</select>
+      <input type="search" id="cq" placeholder="🔎 Xodim ismi" value="${esc(q)}"><span class="mute">Faqat ko'rish: qo'yilgan ball o'zgarmaydi</span></div><div class="wrap" id="ct"></div>`
+      :`<div class="card"><h3>🎯 Haftalik tanlov hali boshlanmagan</h3><p class="mute">Tanlov yoqilgach, har haftaning ballari, o'rinlari, g'oliblari va yutgan summasi shu yerda chiqadi. Yoqish: botda /tanlov_sozlama</p></div>`}`;
+    if(!D.weeks.length)return;
+    table();$("#ct").scrollTo(...sx);
+    $("#cw").onchange=e=>{week=e.target.value;table();};$("#cf").onchange=e=>{who=e.target.value;table();};
+    $("#cq").oninput=e=>{q=e.target.value;table();};
+  };
+  await load().catch(e=>toast(e.message));every(20000,()=>load().catch(()=>{}));
 }
 
 /* ── Sozlamalar ──────────────────────────────── */

@@ -441,6 +441,12 @@ async def api_ads(request: web.Request) -> web.Response:
     return web.json_response(await reklama.sheet_grid(request.query.get("month") or None))
 
 
+async def api_contest(request: web.Request) -> web.Response:
+    """Haftalik tanlov natijalari (faqat ko'rish: ballar o'zgarmaydi)."""
+    from handlers import tanlov
+    return web.json_response(await tanlov.panel_data())
+
+
 async def api_logout(request: web.Request) -> web.Response:
     """"Chiqish": shu brauzerdagi seans cookie'sini o'chiradi."""
     resp = web.json_response({"ok": True})
@@ -464,6 +470,7 @@ def setup(app: web.Application) -> None:
     app.router.add_post("/panel/api/logout", api_logout)
     app.router.add_get("/panel/api/dashboard", api_dashboard)
     app.router.add_route("*", "/panel/api/ads", api_ads)
+    app.router.add_get("/panel/api/contest", api_contest)
     app.router.add_route("*", "/panel/api/settings", api_settings)
     app.router.add_get("/panel/api/rows/{t}", api_rows)
     app.router.add_post("/panel/api/rows/{t}", api_create)

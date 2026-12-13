@@ -68,6 +68,9 @@ async def get_mode(chat_id: int) -> str:
 async def on_bot_status(update: ChatMemberUpdated):
     await upsert_group(update.chat.id, update.chat.title or "Noma'lum", update.chat.type,
                        update.new_chat_member.status in ("administrator", "creator"))
+    if update.new_chat_member.status not in ("left", "kicked"):
+        from handlers import tanlov
+        await tanlov.sync_menu(update.bot, update.chat.id)      # /tanlov_guruh: faqat bosh adminga, ulanmaguncha
 
 
 async def recheck_groups(bot: Bot) -> int:

@@ -98,6 +98,7 @@ async def set_bot_commands(bot: Bot) -> None:
         await bot.set_my_commands(ALL_GROUPS, scope=BotCommandScopeAllGroupChats())
     except Exception as e:  # noqa: BLE001
         logger.warning("Guruh buyruqlari o'rnatilmadi: %s", e)
+    await tanlov.sync_menu(bot)
     logger.info("Buyruqlar menyusi o'rnatildi")
 
 

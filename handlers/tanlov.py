@@ -28,7 +28,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
+from aiogram.types import BotCommand, BotCommandScopeChatMember, CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
 
 from core import content, runtime
 from core.auth import IsHeadAdmin, is_head_admin, staff_ids
@@ -43,6 +43,8 @@ router = Router()
 OFF, TEST, ON = "ochiq_emas", "sinov", "yoniq"
 KV = "tanlov"
 KINDS = {"photo": "🖼 Rasm", "video": "🎬 Video", "animation": "🎞 Animatsiya", "document": "📎 Fayl"}
+STATUS = {"qabul": "📥 Ish qabul qilinmoqda", "baholash": "⭐ Baholanmoqda", "natija": "🎁 Taqdirlash kutilmoqda",
+          "elon": "⏳ Bosh admin tasdig'i kutilmoqda", "yopiq": "✅ Yakunlangan"}
 SUBMIT_AT, ANNOUNCE_AT, JUDGE_AT = time(8, 0), time(9, 30), time(10, 0)
 WORK_SLOTS = (time(9, 30), time(12, 30), time(15, 30), time(17, 0))     # Du–Ju eslatmalar (har 3 soat)
 EARLY_SLOTS = {6: time(18, 0), 0: time(9, 0)}                           # baholash tugashidan oldin: Ya 18:00, Du 09:00
@@ -196,7 +198,7 @@ async def place_for(cfg: dict, uid: int) -> tuple[dict | None, datetime | None, 
 
 # ── Matnlar ───────────────────────────────────────────────────────────────
 def link(cfg: dict, e: dict) -> str | None:
-    chat = str(cfg["chat"])
+    chat = str(e.get("group_chat") or cfg["chat"])          # guruh almashsa, eski ishlar havolasi buzilmasin
     return f"https://t.me/c/{chat[4:]}/{e['group_msg']}" if e.get("group_msg") and chat.startswith("-100") else None
 
 
@@ -367,8 +369,8 @@ async def publish_entry(bot: Bot, cfg: dict, r: dict, e: dict) -> None:
         sent = await send(bot, cfg["chat"], caption(e, r), None, e)
     except Exception as err:  # noqa: BLE001 — tick keyinroq qayta urinadi
         return logger.error("Tanlov ishi guruhga joylanmadi (№%s): %s", e["id"], err)
-    e["group_msg"] = sent.message_id
-    await db.update("contest_entries", {"group_msg": sent.message_id}, id=f"eq.{e['id']}")
+    e["group_msg"], e["group_chat"] = sent.message_id, cfg["chat"]
+    await db.update("contest_entries", {"group_msg": sent.message_id, "group_chat": cfg["chat"]}, id=f"eq.{e['id']}")
 
 
 @router.callback_query(F.data == "tn:send")
@@ -431,9 +433,7 @@ async def access(call: CallbackQuery, view: bool = False) -> dict | None:
 
 async def list_view(cfg: dict, r: dict, uid: int) -> tuple[str, InlineKeyboardMarkup]:
     rows, all_ = await entries(r["id"]), await rounds(cfg)
-    names = {"qabul": "📥 Ish qabul qilinmoqda", "baholash": "⭐ Baholanmoqda", "natija": "🎁 Taqdirlash kutilmoqda",
-             "elon": "⏳ Bosh admin tasdig'i kutilmoqda", "yopiq": "✅ Yakunlangan"}
-    text = rating(cfg, r, rows, "TANLOV ISHLARI VA BALLAR") + f"\n\n{names[r['status']]}"
+    text = rating(cfg, r, rows, "TANLOV ISHLARI VA BALLAR") + f"\n\n{STATUS[r['status']]}"
     if r["status"] in ("natija", "elon", "yopiq"):
         text += f"\n\n{winners_text(r, rows)}{await prize_text(r, rows)}"
     wait = [e for e in rows if not e.get("score")]
@@ -584,7 +584,7 @@ async def cb_score(call: CallbackQuery, bot: Bot):
         return
     if e["group_msg"]:
         with contextlib.suppress(Exception):
-            await bot.edit_message_caption(chat_id=cfg["chat"], message_id=e["group_msg"], caption=caption(e, r))
+            await bot.edit_message_caption(chat_id=e.get("group_chat") or cfg["chat"], message_id=e["group_msg"], caption=caption(e, r))
     if not wait and r["status"] == "baholash":
         text = rating(cfg, r, rows, "HAMMA ISHLAR BAHOLANDI")
         if ts(r["announce_at"]) > now():
@@ -648,9 +648,11 @@ async def close_submissions(bot: Bot, cfg: dict, r: dict) -> None:
 async def publish(bot: Bot, cfg: dict, r: dict, rows: list[dict]) -> None:
     """Natija: ball — har kimning o'ziga; g'oliblik — g'olib, boshliq va bosh adminga; hammasi — yopiq guruhga."""
     at = now()
-    r["ads"] = top_ads(await totals(*ad_days(r)))
+    stats = await totals(*ad_days(r))
+    r["ads"] = top_ads(stats)
     nothing = not winners(rows) and not r["ads"]
-    if not await move(r, "yopiq" if nothing else "natija", ads=r["ads"], remind_key=slot_key(at, WORK_SLOTS)):
+    if not await move(r, "yopiq" if nothing else "natija", ads=r["ads"], remind_key=slot_key(at, WORK_SLOTS),
+                      ads_all=[{"id": u["id"], "name": u["name"], "total": u["total"]} for u in stats]):
         return
     r["status"] = "yopiq" if nothing else "natija"
     if nothing:
@@ -905,20 +907,162 @@ async def cb_extend(call: CallbackQuery, bot: Bot):
     await push(bot, cfg, settings.kassa_boss_id, f"ℹ️ Tanlov ({period(r)}). {done}")
 
 
+# ── Web panel uchun ma'lumot (faqat bosh admin ko'radi) ───────────────────
+async def panel_data(limit: int = 60) -> dict:
+    """Oxirgi haftalar: har xodimning ishi, bali, o'rni, screenshotlari, g'olibligi va yutgan summasi."""
+    cfg = await config()
+    last = (await rounds(cfg))[-limit:]
+    works = await entries(*(r["id"] for r in last)) if last else []
+    staff = [s for s in await active_staff() if has_plan(s["id"])]
+    weeks, people = [], {}
+    for r in reversed(last):
+        mine = [e for e in works if e["round_id"] == r["id"]]
+        final = r["status"] in ("natija", "elon", "yopiq")
+        ads = r.get("ads_all") if final and r.get("ads_all") is not None else await totals(*ad_days(r))
+        place = {e["staff_id"]: p for p, e in ranked(mine)}
+        shots = {a["id"]: a["total"] for a in ads}
+        money = {p["id"]: p for p in await shares(r, mine)} if final else {}
+        best = {e["staff_id"] for e in winners(mine)} if final else set()
+        top = {a["id"] for a in r.get("ads") or []} if final else set()
+        # Yakunlangan haftada — o'sha paytdagi xodimlar, davom etayotganida — hozirgilari
+        names = {**{a["id"]: a["name"] for a in ads}, **({} if final else {s["id"]: name_of(s) for s in staff}),
+                 **{e["staff_id"]: e["name"] for e in mine}}
+        by = {e["staff_id"]: e for e in mine}
+        rows = []
+        for uid, name in names.items():
+            e, n = by.get(uid), shots.get(uid, 0)
+            row = {"staff_id": uid, "name": name, "entry": e["id"] if e else None, "kind": KINDS[e["kind"]] if e else None,
+                   "url": link(cfg, e) if e else None, "sent_at": e["created_at"] if e else None,
+                   "score": e["score"] if e else None, "place": place.get(uid), "shots": n,
+                   "shots_place": 1 + sum(x > n for x in shots.values()) if n else None,
+                   "win_1": uid in best, "win_2": uid in top, "sum": money[uid]["sum"] if uid in money else 0}
+            rows.append(row)
+            p = people.setdefault(uid, {"staff_id": uid, "name": name, "sent": 0, "scored": 0, "points": 0, "win_1": 0,
+                                        "win_2": 0, "sum": 0})
+            p["sent"] += bool(e)
+            p["scored"] += bool(row["score"])
+            p["points"] += row["score"] or 0
+            p["win_1"] += row["win_1"]
+            p["win_2"] += row["win_2"]
+            p["sum"] += row["sum"]
+        rows.sort(key=lambda x: (x["place"] or 99, not x["entry"], -x["shots"], x["name"]))
+        p1, p2 = await prizes(r)
+        weeks.append({"id": r["id"], "period": period(r), "status": r["status"], "label": STATUS[r["status"]],
+                      "prize_1": p1, "prize_2": p2, "rows": rows})
+    return {"mode": cfg["mode"], "weeks": weeks,
+            "people": sorted(people.values(), key=lambda p: (-(p["win_1"] + p["win_2"]), -p["points"], -p["sent"], p["name"]))}
+
+
 # ── Sozlash — faqat bosh admin ────────────────────────────────────────────
+GROUP_CMD = BotCommand(command="tanlov_guruh", description="🎯 Shu guruhni tanlov guruhi qilish (bir marta)")
+
+
+def can_bind(cfg: dict) -> bool:
+    """Guruh hali ulanmagan yoki bosh admin sozlamada "almashtirish"ni ochgan."""
+    return not cfg["chat"] or bool(cfg.get("unlock"))
+
+
+async def sync_menu(bot: Bot, chat_id: int = 0) -> None:
+    """/tanlov_guruh menyuda faqat bosh adminga va faqat guruh ulanmaguncha ko'rinadi; ulangach hamma guruhdan olinadi.
+    SHARED_JOBS=0 botda (hisobotlarni yubormaydigan) ko'rsatilmaydi: tanlovni hisobot boti yuritadi."""
+    from handlers.commands import ALL_GROUPS
+    show = can_bind(await config()) and settings.shared_jobs != "0"
+    try:
+        chats = [chat_id] if chat_id else [g["chat_id"] for g in await db.select(
+            "tg_groups", select="chat_id", bot=f"eq.{runtime.bot_username}", **({"status": "eq.Faol"} if show else {}))]
+    except DBError as e:
+        return logger.error("Tanlov menyusi yangilanmadi: %s", e)
+    for chat in chats:
+        if chat == settings.group_id:
+            continue
+        scope = BotCommandScopeChatMember(chat_id=chat, user_id=settings.admin_id)
+        with contextlib.suppress(Exception):            # bot guruhdan chiqqan bo'lishi mumkin
+            if show:
+                await bot.set_my_commands([GROUP_CMD, *ALL_GROUPS], scope=scope)
+            else:
+                await bot.delete_my_commands(scope=scope)
+
+
+@router.message(F.migrate_to_chat_id)
+async def on_migrate(msg: Message, bot: Bot):
+    """Chat tarixi ochilganda oddiy guruh superguruhga aylanadi va ID'si o'zgaradi."""
+    await sync_menu(bot, msg.migrate_to_chat_id)
+
+
+async def chat_title(bot: Bot, chat_id: int) -> str:
+    with contextlib.suppress(Exception):
+        return html.escape((await bot.get_chat(chat_id)).title or "nomsiz")
+    return "nomi aniqlanmadi"
+
+
 @router.message(Command("tanlov_guruh"), IsHeadAdmin())
 async def cmd_group(msg: Message, bot: Bot):
-    if msg.chat.type == "private":
-        return await msg.answer("ℹ️ Bu buyruqni tanlov uchun ochilgan yopiq guruhda yuboring (bot o'sha yerda admin bo'lsin).")
-    if msg.chat.type != "supergroup":
-        return await msg.answer("⚠️ Guruh sozlamalarida \"Yangi a'zolar uchun chat tarixi\"ni <b>Ko'rinadigan</b> qiling va "
-                                "buyruqni qayta yuboring. Shunda har bir ishga havola ishlaydi.")
-    if msg.chat.id == settings.group_id:
-        return await msg.answer("⚠️ Bu reklama guruhi: bu yerda ballarni hamma ko'radi. Tanlov uchun alohida guruh oching.")
+    """Adashib boshqa guruhda yuborilsa ham zarar yo'q: buyruq o'chiriladi, guruhga hech narsa yozilmaydi,
+    javob faqat bosh adminning shaxsiy chatiga boradi va ulash alohida tasdiqlanadi."""
+    cfg, chat = await config(), msg.chat
+    if chat.type == "private":
+        return await msg.answer("ℹ️ Bu buyruqni tanlov uchun ochilgan yopiq guruhda yuboring (bot o'sha yerda admin bo'lsin)."
+                                if can_bind(cfg) else f"✅ Tanlov guruhi ulangan: <b>{await chat_title(bot, cfg['chat'])}</b>\n"
+                                                      "Almashtirish: /tanlov_sozlama")
+    with contextlib.suppress(Exception):
+        await msg.delete()
+    here_ = f"«{html.escape(chat.title or '')}»"
+    markup = None
+    if cfg["chat"] == chat.id and cfg["bot"] == runtime.bot_username:
+        text = f"✅ {here_} allaqachon tanlov guruhi. Qayta ulash shart emas."
+    elif not can_bind(cfg):
+        text = (f"🔒 <b>Hech narsa o'zgarmadi.</b>\nSiz /tanlov_guruh buyrug'ini {here_} guruhida yubordingiz, lekin tanlov guruhi "
+                f"allaqachon ulangan: <b>{await chat_title(bot, cfg['chat'])}</b>\n\nAtayin almashtirmoqchi bo'lsangiz: "
+                "/tanlov_sozlama → «🔄 Guruhni almashtirish»")
+    elif chat.id == settings.group_id:
+        text = f"⚠️ {here_} — reklama guruhi, u yerda ballarni hamma ko'radi. Tanlov uchun alohida yopiq guruh oching."
+    elif chat.type != "supergroup":
+        text = (f"⚠️ {here_} sozlamalarida «Yangi a'zolar uchun chat tarixi»ni <b>Ko'rinadigan</b> qiling va buyruqni qayta "
+                "yuboring. Shunda har bir ishga havola ishlaydi.")
+    else:
+        n = 0
+        with contextlib.suppress(Exception):
+            n = await bot.get_chat_member_count(chat.id)
+        warn = (f"\n\n🚨 <b>Diqqat: guruhda {n} a'zo bor!</b> Tanlov guruhida faqat siz, boshliq va bot bo'lishi kerak, "
+                "chunki u yerda hamma ballar ko'rinadi. Adashib yuborgan bo'lsangiz, «Yo'q»ni bosing.") if n > 4 else ""
+        text = f"🎯 <b>{here_} guruhi tanlov guruhi bo'lsinmi?</b>\n👥 A'zolar: {n or 'aniqlanmadi'}{warn}"
+        markup = kb([Btn(text="✅ Ha, shu guruh", callback_data=f"tn:g:{chat.id}")],
+                    [Btn(text="❌ Yo'q, adashdim", callback_data="tn:cancel")])
+    with contextlib.suppress(Exception):
+        await bot.send_message(settings.admin_id, text, reply_markup=markup)
+
+
+@router.callback_query(F.data.regexp(r"^tn:g:-\d+$"), IsHeadAdmin())
+async def cb_bind(call: CallbackQuery, bot: Bot):
+    cfg, chat_id = await config(), int(call.data[5:])
+    if not can_bind(cfg):
+        return await call.answer("🔒 Tanlov guruhi allaqachon ulangan", show_alert=True)
+    try:
+        await bot.send_message(chat_id, "✅ <b>Bu guruh tanlov guruhi bo'ldi.</b>\n\n🔒 Bu yerda hamma ishlar va ballar ochiq "
+                                        "ko'rinadi, shuning uchun guruhda faqat bosh admin va boshliq bo'lsin.")
+    except Exception:  # noqa: BLE001
+        return await call.answer("⚠️ Bot bu guruhga yoza olmayapti. Uni admin qiling va qayta bosing.", show_alert=True)
+    await kv_set(KV, {**cfg, "chat": chat_id, "bot": runtime.bot_username, "unlock": False})
+    await call.answer("✅ Ulandi")
+    with contextlib.suppress(Exception):
+        await call.message.edit_text(f"✅ Tanlov guruhi ulandi: <b>{await chat_title(bot, chat_id)}</b>\n🔒 Endi /tanlov_guruh "
+                                     "menyudan olindi va boshqa guruhda yuborilsa ham hech narsa o'zgarmaydi.\n\n"
+                                     "Davomi: /tanlov_sozlama", reply_markup=None)
+    await sync_menu(bot)
+
+
+@router.callback_query(F.data == "tn:unlock", IsHeadAdmin())
+async def cb_unlock(call: CallbackQuery, bot: Bot):
+    """Guruhni almashtirishni ochish/bekor qilish. Yangisi tasdiqlanguncha eski guruh ishlayveradi."""
     cfg = await config()
-    await kv_set(KV, {**cfg, "chat": msg.chat.id, "bot": runtime.bot_username})
-    await msg.answer("✅ <b>Tanlov guruhi sifatida saqlandi.</b>\n\n🔒 Bu yerda hamma ishlar va ballar ochiq ko'rinadi, "
-                     "shuning uchun guruhda faqat bosh admin va boshliq bo'lsin.\nDavomi: botning o'zida /tanlov_sozlama")
+    cfg["unlock"] = not cfg.get("unlock")
+    await kv_set(KV, cfg)
+    await call.answer("Yangi guruhda /tanlov_guruh yuboring. Tasdiqlaguningizcha eski guruh ishlayveradi." if cfg["unlock"]
+                      else "🔒 Eski guruh qoldi", show_alert=True)
+    text, markup = await settings_view(bot, cfg)
+    with contextlib.suppress(Exception):
+        await call.message.edit_text(text, reply_markup=markup)
+    await sync_menu(bot)
 
 
 async def settings_view(bot: Bot, cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
@@ -936,12 +1080,15 @@ async def settings_view(bot: Bot, cfg: dict) -> tuple[str, InlineKeyboardMarkup]
             f"💰 Reja: {money}\n\n"
             "📥 Juma 08:00 gacha qabul → ⭐ dushanba 10:00 gacha baho → 📣 dushanba 09:30 natija\n"
             "🔔 Ish yubormaganlarga har kuni 11:00 va 17:30 da eslatma\n🏆 O'tgan g'oliblar: /goliblar\n\n"
-            "Shart matni va summalar: /tahrir → Matn va kontaktlar\nGuruhni ulash: guruhda /tanlov_guruh")
+            "Shart matni va summalar: /tahrir → Matn va kontaktlar"
+            + ("\n\n👉 <b>Guruhni ulash:</b> yopiq guruhda /tanlov_guruh yuboring" if can_bind(cfg) else ""))
+    swap = [Btn(text="🔒 Almashtirishni bekor qilish" if cfg.get("unlock") else "🔄 Guruhni almashtirish",
+                callback_data="tn:unlock")] if cfg["chat"] else []
     btns = {OFF: Btn(text="🔴 O'chirish", callback_data=f"tn:m:{OFF}"), TEST: Btn(text="🧪 Sinov", callback_data=f"tn:m:{TEST}"),
             ON: Btn(text="🟢 Yoqish", callback_data=f"tn:m:{ON}")}
     test = [[Btn(text="⏩ Keyingi bosqich (muddat tugadi)", callback_data="tn:fast")],
             [Btn(text="🔄 Sinovni boshidan", callback_data=f"tn:m:{TEST}")]] if cfg["mode"] == TEST else []
-    return text, kb([b for k, b in btns.items() if k != cfg["mode"]], *test)
+    return text, kb([b for k, b in btns.items() if k != cfg["mode"]], *test, swap)
 
 
 @router.message(Command("tanlov_sozlama"), IsHeadAdmin(), F.chat.type == "private")

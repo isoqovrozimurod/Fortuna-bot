@@ -512,6 +512,7 @@ create table if not exists public.contest_rounds (
   remind_key  text,                               -- boshliqqa oxirgi eslatma vaqti
   nudge_key   text,                               -- ish yubormaganlarga oxirgi eslatma vaqti
   ads         jsonb,                              -- 2-yo'nalish g'oliblari
+  ads_all     jsonb,                              -- natija kunidagi hamma xodim screenshotlari (panel uchun)
   prize_1     bigint check (prize_1 >= 0),
   prize_2     bigint check (prize_2 >= 0),
   boss_at     timestamptz,
@@ -527,6 +528,7 @@ create table if not exists public.contest_entries (
   file_id    text not null,
   file_uid   text not null,
   group_msg  bigint,
+  group_chat bigint,
   score      smallint check (score between 1 and 10),
   scored_at  timestamptz,
   created_at timestamptz not null default now(),

@@ -38,6 +38,7 @@ class FakeDB:
     def __init__(self):
         self.ids = itertools.count(1)
         self.t = {k: [] for k in self.KEYS}
+        self.t["tg_groups"] = []
         self.t["staff"] = [{"id": k, "first_name": v, "last_name": "", "status": "Faol"} for k, v in PEOPLE.items()]
 
     @staticmethod
@@ -86,7 +87,7 @@ class Session(BaseSession):
     """Telegram o'rnida: yuborilgan hamma so'rovlarni yozib boradi."""
     def __init__(self):
         super().__init__()
-        self.log, self.ids, self.blocked = [], itertools.count(5000), set()
+        self.log, self.ids, self.blocked, self.members = [], itertools.count(5000), set(), 3
 
     async def close(self): ...
 
@@ -98,6 +99,8 @@ class Session(BaseSession):
         if chat in self.blocked:
             raise RuntimeError("bot was blocked")
         self.log.append((name, method))
+        if name == "GetChatMemberCount":
+            return self.members
         if name.startswith("Send") and name != "SendChatAction":
             return Message(message_id=next(self.ids), date=datetime.now(), chat=Chat(id=chat, type="private")).as_(bot)
         return True
@@ -516,4 +519,72 @@ def test_shares_and_zero_money(w):
                  to(await w.say(ADMIN, "/baholash"), ADMIN), to(await w.say(ADMIN, "/goliblar"), ADMIN)]
         for t in texts:
             assert "Aziz" in t and "so'm" not in t and "💰" not in t and "umma" not in t, t
+    run(go())
+
+
+def test_group_binding_is_safe(w):
+    """/tanlov_guruh adashib yuborilsa: hech narsa o'zgarmaydi, guruhga hech narsa yozilmaydi, javob faqat bosh adminga."""
+    good, wrong = -1007, -1008
+    names = lambda log: [n for n, _ in log]  # noqa: E731
+
+    async def cmd(chat, uid=ADMIN, kind="supergroup"):
+        return list(await w.say(uid, "/tanlov_guruh", chat={"id": chat, "type": kind, "title": f"G{chat}"}))
+
+    async def go():
+        w.db.t["tg_groups"] = [{"chat_id": c, "bot": "testbot", "status": "Faol"} for c in (good, wrong, -5)]
+        w.cfg = {"mode": tanlov.OFF, "chat": None, "bot": None}
+        w.session.log.clear()
+        await tanlov.sync_menu(w.bot)                                     # ulanmagan: faqat bosh adminga ko'rinadi
+        shown = [m for n, m in w.session.log if n == "SetMyCommands"]
+        assert {(m.scope.chat_id, m.scope.user_id) for m in shown} == {(good, ADMIN), (wrong, ADMIN)}
+
+        assert not await cmd(good, uid=AZIZ) and not await cmd(good, uid=BOSS)
+        w.session.members = 40
+        log = await cmd(wrong)                                            # katta guruh: ogohlantiradi, hali ulamaydi
+        assert "40 a'zo bor" in to(log, ADMIN) and not to(log, wrong) and "DeleteMessage" in names(log)
+        assert not w.cfg["chat"]
+        for chat, kind in ((-5, "supergroup"), (good, "group")):          # reklama guruhi / tarixi yopiq guruh
+            log = await cmd(chat, kind=kind)
+            assert "⚠️" in to(log, ADMIN) and "tn:g:" not in str(log)
+
+        w.session.members = 3
+        assert "Diqqat" not in to(await cmd(good), ADMIN)
+        assert "Ruxsat" in str(await w.press(AZIZ, f"tn:g:{good}")) or not w.cfg["chat"]
+        log = list(await w.press(ADMIN, f"tn:g:{good}"))
+        assert w.cfg["chat"] == good and "tanlov guruhi bo'ldi" in to(log, good)
+        assert {m.scope.chat_id for n, m in log if n == "DeleteMyCommands"} == {good, wrong} and "SetMyCommands" not in names(log)
+
+        log = await cmd(wrong)                                            # ulangach adashib yuborildi
+        assert "Hech narsa o'zgarmadi" in to(log, ADMIN) and not to(log, wrong)
+        await w.press(ADMIN, f"tn:g:{wrong}")                             # eski tugma ham ishlamaydi
+        assert w.cfg["chat"] == good
+
+        log = list(await w.press(ADMIN, "tn:unlock"))                     # atayin almashtirish
+        assert "SetMyCommands" in names(log) and w.cfg["chat"] == good
+        await w.press(ADMIN, f"tn:g:{wrong}")
+        assert w.cfg["chat"] == wrong and not w.cfg["unlock"]
+    run(go())
+
+
+def test_panel_data(w):
+    async def go():
+        for u in (AZIZ, BOBUR):
+            await w.submit(u)
+        await w.score(w.entry(AZIZ), 9)
+        live = await tanlov.panel_data()
+        assert not any(r["sum"] or r["win_1"] or r["win_2"] for r in live["weeks"][0]["rows"])     # natijagacha g'olib yo'q
+        await w.tick(8, 8)
+        await w.score(w.entry(BOBUR), 7)
+        await w.tick(11, 9, 30)
+        old_chat, w.cfg["chat"] = w.cfg["chat"], -1009                    # guruh almashsa ham havola eskisiga boradi
+        w.shots = {}                                                      # xodim ketsa yoki son o'zgarsa ham natija saqlangan
+        d = await tanlov.panel_data()
+        week = d["weeks"][-1]
+        by = {r["name"]: r for r in week["rows"]}
+        a, b, v = by["Aziz"], by["Bobur"], by["Vali"]
+        assert (a["score"], a["place"], a["shots"], a["shots_place"], a["win_1"], a["win_2"], a["sum"]) == (9, 1, 9, 1, True, True, 80000)
+        assert (b["score"], b["place"], b["win_1"], b["win_2"], b["sum"]) == (7, 2, False, True, 20000)
+        assert (v["entry"], v["place"], v["sum"]) == (None, None, 0)
+        assert f"/c/{str(old_chat)[4:]}/" in a["url"]
+        assert d["people"][0]["name"] == "Aziz" and d["people"][0]["sum"] == 80000
     run(go())

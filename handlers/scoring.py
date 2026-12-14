@@ -32,7 +32,7 @@ router = Router()
 
 # Kredit muddatlari (oy)
 TERMS = {
-    "pensiya":  [12, 18, 24],
+    "pensiya":  [12, 18, 24, 30, 36],
     "ish_haqi": [12, 18, 24, 30, 36],
     "hamkor":   [12],
 }
@@ -47,14 +47,14 @@ def max_cap(kredit_turi: str, ish_joyi: str = "") -> int:
     """Kredit turining eng katta summasi."""
     if kredit_turi == "ish_haqi":
         return 20_000_000 if ish_joyi == "xususiy" else 40_000_000
-    return {"pensiya": 30_000_000, "hamkor": 20_000_000}[kredit_turi]
+    return {"pensiya": 50_000_000, "hamkor": 20_000_000}[kredit_turi]
 
 
 def raise_cap(kredit_turi: str, ish_joyi: str = "") -> int:
     """Qaysi summagacha 75% ga oshirish mumkin (0 — umuman mumkin emas)."""
     if kredit_turi == "ish_haqi":
         return 10_000_000 if ish_joyi == "xususiy" else 20_000_000
-    return {"pensiya": 30_000_000, "hamkor": 0}[kredit_turi]
+    return {"pensiya": 50_000_000, "hamkor": 0}[kredit_turi]
 
 
 _RULE = ("• Qarz yuki <b>50%</b> dan oshmasligi kerak\n"

@@ -321,3 +321,11 @@ def test_panel_rejects_foreign_post(monkeypatch):
                                  headers={"Content-Type": ctype, "Cookie": f"{panel.COOKIE}={cookie}"})
                 assert r.status == status and len(inserted) == total
     asyncio.run(run())
+
+
+def test_pension_limits():
+    """Pensiya: 50 mln va 36 oygacha (kredit turlari jadvalidagidek), 75% butun summaga amal qiladi."""
+    assert scoring.TERMS["pensiya"][-1] == 36 and scoring.max_cap("pensiya") == scoring.raise_cap("pensiya") == 50_000_000
+    pay = scoring.ann_payment(50_000_000, RATE, 36)
+    assert calc("pensiya", 50_000_000, pay / 0.6, t=36)["status"] == "extra"
+    assert calc("pensiya", 50_000_000, 10 ** 8, t=36)["max_base"][36]["ann"] == 50_000_000

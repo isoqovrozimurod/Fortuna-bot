@@ -109,8 +109,8 @@ async def main() -> None:
         me = await bot.get_me()
         runtime.bot_username, runtime.bot_id = (me.username or "").lower(), me.id   # bazada kichik harfda
         logger.info("Bot: @%s", me.username)
-        with suppress(Exception):
-            await bot.delete_webhook(drop_pending_updates=True)
+        with suppress(Exception):      # kutib turgan xabarlar o'chirilmaydi: deploy paytidagi screenshotlar ham sanaladi
+            await bot.delete_webhook(drop_pending_updates=False)
 
         # Bitta token — bitta polling (Render/Koyeb yangi deploy paytida ikki nusxa ishlab qolmasin)
         if redis is not None:

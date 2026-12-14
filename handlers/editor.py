@@ -66,7 +66,7 @@ PRODUCT = Ent("p", "products", "key", "💳 Kredit turlari", "sort.asc,title.asc
     Fld("audience", "Ro'yxatdagi tavsif", hint="\"Kredit turlari\" sahifasidagi qator"),
     Fld("conditions", "Shartlar", "lines", "Har qatorga bitta shart. Muddat va summa qatorlari avtomatik qo'shiladi."),
     Fld("documents", "Hujjatlar", "lines", "Har qatorga bitta hujjat."),
-    Fld("rate", "Foiz %", "float", "Yillik foiz, masalan: 49 yoki 52.5"),
+    Fld("rate", "Foiz %", "float", "Yillik foiz, masalan: 20 yoki 17.5"),
     Fld("min_amount", "Min summa", "money", "Masalan: 3000000 yoki 3 mln"),
     Fld("max_amount", "Max summa", "money", "Masalan: 30000000 yoki 30 mln"),
     Fld("min_months", "Min muddat (oy)", "int"),
@@ -333,7 +333,7 @@ def sanity_note(row: dict) -> str:
     return ("⚠️ Diqqat: " + ", ".join(warn)) if warn else ""
 
 
-@router.message(EditFSM.value)
+@router.message(EditFSM.value, ~F.text.startswith("/"))
 async def on_value(msg: Message, state: FSMContext):
     data = await state.get_data()
     if data["ent"] == "s":
@@ -390,7 +390,7 @@ async def cb_new(call: CallbackQuery, state: FSMContext):
     await show(call, f"➕ Yangi {what} yuboring:", kb([("❌ Bekor", "ed:x")]))
 
 
-@router.message(EditFSM.new, F.text)
+@router.message(EditFSM.new, F.text, ~F.text.startswith("/"))
 async def on_new(msg: Message, state: FSMContext):
     code = (await state.get_data())["ent"]
     ent, name = ENTITIES[code], msg.text.strip()[:60]
@@ -575,6 +575,6 @@ async def on_media(msg: Message, bot: Bot, state: FSMContext):
                      reply_markup=kb([("✅ Tayyor", f"ed:m:{data['mkey']}")]))
 
 
-@router.message(EditFSM.media)
+@router.message(EditFSM.media, ~F.text.startswith("/"))
 async def on_media_wrong(msg: Message):
     await msg.answer("❗ Rasm, video yoki GIF yuboring.", reply_markup=kb([("❌ Bekor", "ed:x")]))

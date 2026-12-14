@@ -100,7 +100,7 @@ def test_boss_screenshot_reply(ads, monkeypatch):
     monkeypatch.setattr(reklama.db, "rpc", rpc)
     monkeypatch.setattr(reklama, "register", register)
     msg = NS(from_user=NS(id=BOSS, is_bot=False, full_name="Boshliq"), photo=[NS(file_unique_id="x")],
-             chat=NS(id=GROUP), message_id=5, reply=reply)
+             chat=NS(id=GROUP), message_id=5, date=datetime.now(reklama.TZ), reply=reply)
     asyncio.run(reklama.on_screenshot(msg, None))
     assert len(replies) == 1 and "Qabul qilindi" in replies[0] and "kerak" not in replies[0]
 

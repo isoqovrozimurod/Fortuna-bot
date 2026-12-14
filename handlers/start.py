@@ -96,35 +96,41 @@ class PhoneGateMiddleware(BaseMiddleware):
         if (user is None or user.is_bot or msg is None or msg.chat.type != "private"
                 or is_admin(user.id) or (isinstance(event, Message) and event.contact)):
             return await handler(event, data)
+        # Handler try'dan tashqarida: uning xatosi bu yerda ushlansa, handler ikkinchi marta ishlab ketardi
+        async with _locks.setdefault(user.id, asyncio.Lock()):
+            if await self._allowed(user, event, data["bot"]):
+                return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            with contextlib.suppress(Exception):
+                await event.answer()
+        return None
+
+    @staticmethod
+    async def _allowed(user, event, bot: Bot) -> bool:
         try:
-            lock = _locks.setdefault(user.id, asyncio.Lock())
-            async with lock:
-                if await users.has_phone(user.id):
-                    return await handler(event, data)
-                await users.touch(user)
-                if isinstance(event, Message) and (event.text or "").startswith("/start "):
-                    await referral.capture(user, event.text)     # yangi odam taklif havolasi bilan keldi
-                now = time.monotonic()
-                if now - _last_prompt.get(user.id, 0.0) >= PROMPT_COOLDOWN:
-                    _last_prompt[user.id] = now
-                    with contextlib.suppress(Exception):
-                        await data["bot"].send_message(user.id, PROMPT, reply_markup=PHONE_KB)
-            if isinstance(event, CallbackQuery):
+            if await users.has_phone(user.id):
+                return True
+            await users.touch(user)
+            if isinstance(event, Message) and (event.text or "").startswith("/start "):
+                await referral.capture(user, event.text)     # yangi odam taklif havolasi bilan keldi
+            now = time.monotonic()
+            if now - _last_prompt.get(user.id, 0.0) >= PROMPT_COOLDOWN:
+                _last_prompt[user.id] = now
                 with contextlib.suppress(Exception):
-                    await event.answer()
-            return None
+                    await bot.send_message(user.id, PROMPT, reply_markup=PHONE_KB)
+            return False
         except Exception as e:  # noqa: BLE001 — middleware botni to'xtatmasin
             logger.error("phone_gate xato — o'tkazib yuborildi: %s", e)
-            return await handler(event, data)
+            return True
 
 
 # Adminning kontaktlari bu yerda ushlanmaydi (/xabar ichida kontakt tanlash uchun)
 @router.message(F.chat.type == "private", F.contact, F.from_user.func(lambda u: not is_admin(u.id)))
 async def on_contact(msg: Message, bot: Bot):
     contact, user = msg.contact, msg.from_user
-    if contact.user_id and contact.user_id != user.id:
-        return await msg.answer("⚠️ Bu boshqa odamning kontakti. Iltimos, <b>faqat o'zingizning</b> "
-                                "raqamingizni yuboring.", reply_markup=PHONE_KB)
+    if contact.user_id != user.id:        # Telegram'i yo'q odamning kontaktida user_id umuman bo'lmaydi
+        return await msg.answer("⚠️ Bu sizning raqamingiz emas. Iltimos, pastdagi «📱 Raqamni ulashish» tugmasi orqali "
+                                "<b>faqat o'zingizning</b> raqamingizni yuboring.", reply_markup=PHONE_KB)
     async with _locks.setdefault(user.id, asyncio.Lock()):
         phone = "+" + (contact.phone_number or "").lstrip("+")
         await users.touch(user, phone=phone)

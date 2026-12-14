@@ -227,42 +227,43 @@ create table if not exists public.products (
   updated_at    timestamptz not null default now()
 );
 
+-- Foizlar ataylab bo'sh: repo ochiq. Ular bazada turadi, /tahrir orqali kiritiladi.
 insert into public.products (key, sort, emoji, title, heading, audience, conditions, documents,
                              rate, min_amount, max_amount, min_months, max_months,
                              grace_days, car_year, new_car_rate, media_key) values
 ('pensiya', 10, '✅', 'Pensiya', 'Pensiya asosida kredit', 'Pensionerlar',
  E'Faqatgina qarilik pensiya olish huquqiga ega shaxslarga\nPensiya miqdori 750 000 soʻmdan kam boʻlmasligi kerak',
- E'Pasport\nPensiya plastik kartasi', 49, 3000000, 30000000, 12, 24, 0, false, null, 'pensiya'),
+ E'Pasport\nPensiya plastik kartasi', null, 3000000, 30000000, 12, 24, 0, false, null, 'pensiya'),
 ('ish_haqi', 20, '💼', 'Ish haqi', 'Ish haqi asosida kredit', 'Rasmiy daromadga ega shaxslar',
  E'Rasmiy daromadga ega shaxslarga\nKafil asosida: 20 – 40 mln so''mgacha',
  E'Pasport\nIsh haqi plastik kartasi\n<i>(Harbiylar uchun ish joyidan ish haqi ma''lumotnomasi)</i>',
- 49, 3000000, 40000000, 12, 36, 0, false, null, 'ish_haqi'),
+ null, 3000000, 40000000, 12, 36, 0, false, null, 'ish_haqi'),
 ('garov', 30, '🚗', 'Avtomashina garov', 'Avtomashina garov asosida kredit', 'Avtomashina egalari',
- E'2000-yildan yuqori mashinalar garovga olinadi\nSo''nggi 5 yilda ishlab chiqarilgan avtomashinalar uchun foiz stavkasidan 6% chegirma mavjud\nGarov mashina egasining nomida bo''lishi shart (yoki ishonchnomada sotish va garovga qo''yish huquqi bo''lishi kerak)',
+ E'2000-yildan yuqori mashinalar garovga olinadi\nSo''nggi 5 yilda ishlab chiqarilgan avtomashinalar uchun foiz stavkasidan chegirma mavjud\nGarov mashina egasining nomida bo''lishi shart (yoki ishonchnomada sotish va garovga qo''yish huquqi bo''lishi kerak)',
  E'Pasport (turmush o''rtog''ining garovga qo''yishga roziligi haqida ariza)\nTexpasport\nAvtomobil',
- 54, 3000000, 300000000, 12, 36, 0, true, 48, 'avto_garov'),
+ null, 3000000, 300000000, 12, 36, 0, true, null, 'avto_garov'),
 ('biznes', 40, '🏢', 'Biznes uchun', 'Biznes uchun mikroqarz', 'Biznes egalari',
  E'Tadbirkorlik faoliyati bilan shug''ullanuvchilar uchun',
  E'Pasport\nPlastik karta yoki bank hisobraqami aylanmasidan ko''chirma\nSTIR (INN)\nIjara shartnomasi\nBiznes faoliyatini tasdiqlovchi hujjatlar\nKafil talab qilinadi',
- 54, 10000000, 20000000, 12, 24, 0, false, null, 'biznes_uchun'),
+ null, 10000000, 20000000, 12, 24, 0, false, null, 'biznes_uchun'),
 ('hamkor', 50, '🤝', 'Hamkor', 'Hamkor krediti', 'Budjet tashkiloti xodimlari (Hamkor)',
  E'Tashkilotimizdan birinchi marta kredit olayotgan budjet tashkilotlari xodimlari uchun',
- E'Pasport\nIsh haqi plastik kartasi', 56, 3000000, 20000000, 12, 12, 30, false, null, 'hamkor'),
+ E'Pasport\nIsh haqi plastik kartasi', null, 3000000, 20000000, 12, 12, 30, false, null, 'hamkor'),
 ('avto_drive', 60, '🚘', 'Avto-Drive', 'Avto-Drive mikroqarzi', 'Avto-Drive (avtomobil egalariga)',
  E'Shaxsiy avtomobilga ega jismoniy shaxslarga',
  E'Shaxsni tasdiqlovchi hujjat (pasport, ID karta)\nTexpasport (qarz oluvchi nomida bo''lgan mashina)\nSug''urta polisi',
- 59, 3000000, 10000000, 12, 12, 0, false, null, 'avto_drive'),
+ null, 3000000, 10000000, 12, 12, 0, false, null, 'avto_drive'),
 ('taxi_bandlik', 70, '🚖', 'Taxi-Bandlik', 'Taxi-Bandlik mikroqarzi', 'Taxi-Bandlik (taksi haydovchilari)',
  E'Taksi faoliyati bilan shug''ullanuvchi shaxslarga',
  E'Shaxsni tasdiqlovchi hujjat (pasport, ID karta)\nTexpasport (qarz oluvchi nomida bo''lgan mashina)\nSug''urta polisi\nBandlik guvohnomasi\nTaksichilik faoliyati uchun berilgan litsenziya\nOnlayn taksi ilovalaridagi tushum va buyurtmalar (Yandex Taxi, Best Taxi va h.k.)',
- 56, 3000000, 10000000, 12, 12, 0, false, null, 'taxi_bandlik'),
+ null, 3000000, 10000000, 12, 12, 0, false, null, 'taxi_bandlik'),
 ('oila', 80, '🏠', 'OILA mikroqarzi', 'Oila mikroqarzi', 'Chet elda ishlovchilar va ularning oilasi (OILA)',
  E'Chet elda ishlovchi jismoniy shaxs o''zi yoki yaqin qarindoshlariga (ota-ona yoki turmush o''rtog''i) ajratiladi',
  E'O''zi yoki yaqin qarindoshining chet elda ishlashini asoslovchi hujjatlar\nQarindoshlikni tasdiqlovchi hujjatlar (Nikoh guvohnomasi yoki my.gov.uz platformasidagi hujjatlar)\nKarta aylanmalari yoki xalqaro pul o''tkazmalari cheklari\nPatent (chet elda ishlovchi bo''lsa)\nBoshqa zarur hujjatlar kredit mutaxassisi tomonidan ma''lum qilinadi',
- 56, 3000000, 10000000, 12, 12, 0, false, null, 'oila'),
+ null, 3000000, 10000000, 12, 12, 0, false, null, 'oila'),
 ('oson', 90, '💳', 'OSON mikroqarzi', 'OSON mikroqarzi', 'OSON (rasmiy daromadsiz, karta aylanmasi bo''yicha)',
  E'Rasmiy daromadga ega bo''lmagan jismoniy shaxslarga (karta aylanmasi bo''yicha)\n20 yoshdan yuqori, muomalaga layoqatli shaxslarga',
- E'Pasport\nBank plastik kartasi', 65, 2000000, 5000000, 12, 12, 0, false, null, 'oson')
+ E'Pasport\nBank plastik kartasi', null, 2000000, 5000000, 12, 12, 0, false, null, 'oson')
 on conflict (key) do nothing;
 
 -- ── Kalkulyator (/kredit): 1 marta tekin + har bir taklif uchun 3 marta (sub_adminga 5) ──

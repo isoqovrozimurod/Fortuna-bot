@@ -16,6 +16,7 @@ import re
 from datetime import datetime
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Command
 from aiogram.types import (CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn,
                            InlineKeyboardMarkup, Message)
@@ -135,11 +136,15 @@ async def is_chat_admin(bot: Bot, chat_id: int, user_id: int) -> bool:
 @router.message(F.func(has_link))
 async def on_link(msg: Message, bot: Bot):
     if await is_chat_admin(bot, msg.chat.id, msg.from_user.id):
-        return
+        raise SkipHandler                       # ruxsat etilgan havola: xabar odatdagidek qayta ishlanadi
     main = settings.group_id and msg.chat.id == settings.group_id
     mode = "jim_ochirish" if main else await get_mode(msg.chat.id)
     if mode == "ruxsat":
-        return
+        raise SkipHandler
+    if main:
+        from handlers import reklama
+        if reklama.is_image(msg):               # izohida havola bor screenshot: avval sanaladi, keyin o'chiriladi
+            await reklama.on_screenshot(msg, bot)
     try:
         await msg.delete()
     except Exception:  # noqa: BLE001 — huquq yo'q yoki ikkinchi bot allaqachon o'chirgan

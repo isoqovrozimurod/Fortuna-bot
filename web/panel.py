@@ -133,6 +133,10 @@ async def guard(request: web.Request, handler):
     token = auth[7:] if auth.startswith("Bearer ") else request.cookies.get(COOKIE)
     if not settings.admin_id or not await _session_ok(token):
         return _not_found()
+    # Begona sayt seans cookie'si bilan oddiy so'rov yubora olmasin: JSON turi brauzerda alohida ruxsat (CORS) talab
+    # qiladi, uni bermaymiz. Panelning o'zi doim JSON yuboradi.
+    if request.method not in ("GET", "HEAD") and request.content_type != "application/json":
+        return web.json_response({"error": "So'rov turi noto'g'ri"}, status=415, headers=SEC_HEADERS)
     try:
         resp = await handler(request)
     except web.HTTPException:

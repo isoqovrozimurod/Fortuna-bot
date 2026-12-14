@@ -154,7 +154,7 @@ async def on_screenshot(msg: Message, bot: Bot):
     await register(u)
     file_uid = msg.photo[-1].file_unique_id if msg.photo else msg.document.file_unique_id
     try:
-        count = await db.rpc("ad_register", {"p_staff": u.id, "p_day": now().date().isoformat(),
+        count = await db.rpc("ad_register", {"p_staff": u.id, "p_day": msg.date.astimezone(TZ).date().isoformat(),
                                              "p_chat": msg.chat.id, "p_msg": msg.message_id, "p_file": file_uid})
     except DBError as e:
         return logger.error("Screenshot hisoblanmadi (%s): %s", u.id, e)

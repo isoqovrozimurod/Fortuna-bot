@@ -714,18 +714,15 @@ async def pm_edit_draft(call: CallbackQuery, state: FSMContext):
 async def pm_send(call: CallbackQuery, state: FSMContext, bot: Bot):
     if not _is_admin(call.from_user.id):
         return
-    await call.answer("⏳ Yuborilmoqda...")
-
     data             = await state.get_data()
+    await state.clear()        # darhol: tugma ikki marta bosilsa, ikkinchisi yubormasin
     recipients       = data.get("recipients", [])
     draft_chat_id    = data.get("draft_chat_id")
     draft_message_id = data.get("draft_message_id")
 
     if not recipients or not draft_message_id:
-        with contextlib.suppress(Exception):
-            await call.message.edit_text("❌ Xato: ma'lumot to'liq emas. Qaytadan /xabar bilan boshlang.")
-        await state.clear()
-        return
+        return await call.answer("Bu xabar allaqachon yuborilgan yoki eskirgan. Yangisi uchun: /xabar", show_alert=True)
+    await call.answer("⏳ Yuborilmoqda...")
 
     sent_map: dict[int, int] = {}
     ok, fail = 0, 0
@@ -759,7 +756,6 @@ async def pm_send(call: CallbackQuery, state: FSMContext, bot: Bot):
             f"o'chirish mumkin.</i>",
             reply_markup=_campaign_kb(campaign_id), parse_mode="HTML",
         )
-    await state.clear()
 
 
 # ── Yuborilgan kampaniyani tahrirlash / o'chirish ────────────────────────

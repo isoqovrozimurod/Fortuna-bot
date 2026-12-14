@@ -149,7 +149,7 @@ async def save(state: FSMContext, text: str | None) -> str:
     return "✅ Vakansiya saqlandi. Ko'rish: /vakansiya"
 
 
-@admin.message(VacFSM.text, F.text)
+@admin.message(VacFSM.text, F.text, ~F.text.startswith("/"))
 async def on_text(msg: Message, state: FSMContext):
     await msg.answer(await save(state, msg.html_text))
 

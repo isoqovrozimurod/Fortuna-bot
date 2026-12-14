@@ -1,12 +1,15 @@
 """
 Scoring — qarz yuki hisoblash (faqat xodimlar: admin, JOB_ID, faol sub-adminlar).
-Foiz stavkasi kredit turlari jadvalidan olinadi (/tahrir da o'zgarsa shu yerda ham o'zgaradi);
-bazada bo'lmasa — quyidagi RATES ishlatiladi.
+Foiz stavkasi faqat bazadan (kredit turlari jadvali, /tahrir) olinadi: kod ochiq, shuning uchun bu yerda yozilmaydi.
+
+Qoida: qarz yuki 50% dan oshmasligi kerak. Pensiya va ish haqida yuk 75% gacha bo'lsa ham kredit mumkin, lekin
+qo'shimcha daromad ko'rsatiladi: u qo'shilganda qarz yuki 50% ga tushishi shart. Qancha kerakligini bot hisoblaydi.
 """
 from __future__ import annotations
 
-import re
 import logging
+import math
+import re
 
 from aiogram import Router, F
 from aiogram.filters import Command
@@ -14,6 +17,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from core import content
 from core.auth import is_staff
+from kassa.logic import parse_amount
 from aiogram.types import (
     Message,
     InlineKeyboardMarkup,
@@ -26,13 +30,6 @@ router = Router()
 
 # ===================== KREDIT KONFIGURATSIYASI =====================
 
-# Foiz stavkalari (yillik annuitet hisoblash uchun)
-RATES = {
-    "pensiya":  49,
-    "ish_haqi": 49,
-    "hamkor":   56,
-}
-
 # Kredit muddatlari (oy)
 TERMS = {
     "pensiya":  [12, 18, 24],
@@ -41,37 +38,36 @@ TERMS = {
 }
 
 # Qarz yuki chegaralari
-def get_limit(kredit_turi: str, kredit_summasi: float, ish_joyi: str = "") -> float:
-    """Qarz yuki chegarasi — kredit SUMMASI asosida (0.0 - 1.0)"""
-    if kredit_turi == "pensiya":
-        return 0.75
-    elif kredit_turi == "hamkor":
-        return 0.50
-    elif kredit_turi == "ish_haqi":
-        if ish_joyi == "budjet":
-            # summa <= 20M → 75%, 20M < summa <= 40M → 50%
-            return 0.75 if kredit_summasi <= 20_000_000 else 0.50
-        else:  # xususiy
-            # summa <= 10M → 75%, 10M < summa <= 20M → 50%
-            return 0.75 if kredit_summasi <= 10_000_000 else 0.50
-    return 0.75
+BASE_LIMIT = 0.50       # o'z daromadi bilan
+RAISED_LIMIT = 0.75     # qo'shimcha daromad bilan (asosiy daromadga nisbatan)
+STEP = 100_000          # maksimal summa shu qadamgacha pastga yaxlitlanadi
 
 
+def max_cap(kredit_turi: str, ish_joyi: str = "") -> int:
+    """Kredit turining eng katta summasi."""
+    if kredit_turi == "ish_haqi":
+        return 20_000_000 if ish_joyi == "xususiy" else 40_000_000
+    return {"pensiya": 30_000_000, "hamkor": 20_000_000}[kredit_turi]
+
+
+def raise_cap(kredit_turi: str, ish_joyi: str = "") -> int:
+    """Qaysi summagacha 75% ga oshirish mumkin (0 — umuman mumkin emas)."""
+    if kredit_turi == "ish_haqi":
+        return 10_000_000 if ish_joyi == "xususiy" else 20_000_000
+    return {"pensiya": 30_000_000, "hamkor": 0}[kredit_turi]
+
+
+_RULE = ("• Qarz yuki <b>50%</b> dan oshmasligi kerak\n"
+         "• Qo'shimcha daromad bilan <b>75%</b> gacha oshirish mumkin — qancha kerakligini bot hisoblab beradi\n")
 LIMIT_TEXT = {
     "pensiya": (
-        "📌 <b>Pensiya krediti — qarz yuki chegarasi:</b>\n"
-        "• Qarz yuki <b>75%</b> dan oshmasligi kerak(qo'shimcha daromad qo'shilgan holda)\n"
+        "📌 <b>Pensiya krediti — qarz yuki chegarasi:</b>\n" + _RULE +
         "• Oylik daromad sifatida oxirgi pensiya summasi kiritiladi"
     ),
     "ish_haqi": (
-        "📌 <b>Ish haqi krediti — qarz yuki chegarasi:</b>\n"
-        "• Budjet tashkiloti xodimlari:\n"
-        "  – Kredit summasi ≤20M → <b>75%</b>\n"
-        "  – Kredit summasi 20M–40M → <b>50%</b>\n"
-        "• Xususiy tashkilot xodimlari:\n"
-        "  – Kredit summasi ≤10M → <b>75%</b>\n"
-        "  – Kredit summasi 10M–20M → <b>50%</b>\n"
-        "• Xususiy uchun maksimal kredit: 20 000 000 so'm\n"
+        "📌 <b>Ish haqi krediti — qarz yuki chegarasi:</b>\n" + _RULE +
+        "  – Budjet tashkiloti: 75% faqat 20M gacha, 20M–40M → <b>50%</b>\n"
+        "  – Xususiy tashkilot: 75% faqat 10M gacha, 10M–20M → <b>50%</b>\n"
         "• Formula: Yillik daromad × 88% ÷ 12 = oylik daromad"
     ),
     "hamkor": (
@@ -120,7 +116,19 @@ def max_loan_diff(max_payment: float, rate_annual: float, months: int) -> float:
 
 
 fmt     = lambda n: f"{round(n):,}".replace(",", " ")
-fmt100k = lambda n: f"{int(n // 100_000) * 100_000:,}".replace(",", " ")
+
+
+def parse_sum(text: str | None) -> float | None:
+    """'2 500 000', '2.500.000 so'm', '2,5 mln', '800 ming' -> so'm; tushunarsiz bo'lsa None."""
+    t = re.sub(r"\s*(so['’ʻ‘`]?m|сум)\.?$", "", (text or "").strip().lower())
+    if m := re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(mln|million|млн|ming|минг)\.?", t):
+        return round(float(m[1].replace(",", ".")) * (1_000 if m[2] in ("ming", "минг") else 1_000_000))
+    return parse_amount(t)
+
+
+def extra_income(payments: float, income: float) -> int:
+    """Jami to'lov daromadning 50% idan oshmasligi uchun oyiga qancha qo'shimcha daromad kerak (1 000 gacha yuqoriga)."""
+    return max(0, math.ceil((payments / BASE_LIMIT - income) / 1_000 - 1e-9) * 1_000)
 
 
 def calculate_scoring(
@@ -133,54 +141,103 @@ def calculate_scoring(
     muddat: int | None = None,
 ) -> dict:
     """
-    Scoring hisoblaydi.
     Qaytaradi: {
-        load_pct: float,           # hisoblangan qarz yuki %
-        limit_pct: float,          # belgilangan chegara %
-        ok: bool,                  # kredit ajratilishi mumkinmi
-        max_loan: dict,            # {term: {ann: float, diff: float}}
-        ann_payment_requested: float,  # so'ralgan summa uchun annuitet to'lov
-        diff_payment_requested: float, # so'ralgan summa uchun diff to'lov
+        load_pct: float,      # qarz yuki, asosiy daromadga nisbatan (annuitet to'lov bo'yicha)
+        limit_pct: float,     # shu summa uchun eng yuqori chegara: 0.5 yoki 0.75
+        status: str,          # "ok" | "extra" (qo'shimcha daromad bilan) | "no"
+        extra: int,           # so'ralgan summa uchun kerakli qo'shimcha daromad (oyiga)
+        max_base: dict,       # {muddat: {"ann": summa, "diff": summa}} — 50% gacha
+        max_raised: dict,     # {muddat: {"ann": (summa, qo'shimcha daromad) | None, "diff": ...}} — 75% gacha
+        ann_payment_requested, diff_payment_requested: float,
     }
     """
-    terms    = TERMS[kredit_turi]
-    t0       = muddat if muddat and muddat in terms else min(terms)
-    limit    = get_limit(kredit_turi, kredit_summasi, ish_joyi)
+    terms = TERMS[kredit_turi]
+    t0 = muddat if muddat in terms else min(terms)
+    cap, cap75 = max_cap(kredit_turi, ish_joyi), raise_cap(kredit_turi, ish_joyi)
+    limit = RAISED_LIMIT if kredit_summasi <= cap75 else BASE_LIMIT
 
-    # Tanlangan muddat uchun oylik to'lov
-    ann_pay  = ann_payment(kredit_summasi, rate, t0)
-    diff_pay = diff_max_payment(kredit_summasi, rate, t0)
+    ann_pay = ann_payment(kredit_summasi, rate, t0)
+    payments = ann_pay + mavjud_tolovlar
+    load = payments / oylik_daromad if oylik_daromad > 0 else 1.0
+    status = "ok" if load <= BASE_LIMIT else "extra" if load <= limit else "no"
 
-    # Qarz yuki (annuitet asosida, konservativ)
-    load_pct = (ann_pay + mavjud_tolovlar) / oylik_daromad if oylik_daromad > 0 else 1.0
-
-    # Kredit turi uchun maksimal ruxsat etilgan summa
-    max_caps = {
-        "pensiya":  30_000_000,
-        "hamkor":   20_000_000,
-        "ish_haqi": 20_000_000 if ish_joyi == "xususiy" else 40_000_000,
-    }
-    max_cap = max_caps.get(kredit_turi, 40_000_000)
-
-    # Maksimal ajratilishi mumkin bo'lgan kredit
-    max_loan = {}
+    kinds = {"ann": (max_loan_from_payment, ann_payment), "diff": (max_loan_diff, diff_max_payment)}
+    free_base = max(0.0, oylik_daromad * BASE_LIMIT - mavjud_tolovlar)
+    free_raised = max(0.0, oylik_daromad * RAISED_LIMIT - mavjud_tolovlar)
+    max_base, max_raised = {}, {}
     for t in terms:
-        free_payment = oylik_daromad * limit - mavjud_tolovlar
-        if free_payment <= 0:
-            max_loan[t] = {"ann": 0, "diff": 0}
-        else:
-            ann_max  = min(max_loan_from_payment(free_payment, rate, t), max_cap)
-            diff_max = min(max_loan_diff(free_payment, rate, t), max_cap)
-            max_loan[t] = {"ann": ann_max, "diff": diff_max}
+        max_base[t], max_raised[t] = {}, {}
+        for kind, (to_loan, to_payment) in kinds.items():
+            base = int(min(to_loan(free_base, rate, t), cap) // STEP) * STEP
+            raised = int(min(to_loan(free_raised, rate, t), cap75) // STEP) * STEP
+            max_base[t][kind] = base
+            # 75% faqat o'z daromadidagidan ko'proq summa bersa ko'rsatiladi
+            max_raised[t][kind] = (raised, extra_income(to_payment(raised, rate, t) + mavjud_tolovlar, oylik_daromad)
+                                   ) if raised > base else None
 
     return {
-        "load_pct":               load_pct,
-        "limit_pct":              limit,
-        "ok":                     load_pct <= limit,
-        "max_loan":               max_loan,
-        "ann_payment_requested":  ann_pay,
-        "diff_payment_requested": diff_pay,
+        "load_pct": load, "limit_pct": limit, "status": status,
+        "extra": extra_income(payments, oylik_daromad) if status == "extra" else 0,
+        "max_base": max_base, "max_raised": max_raised,
+        "ann_payment_requested": ann_pay,
+        "diff_payment_requested": diff_max_payment(kredit_summasi, rate, t0),
     }
+
+
+def result_text(data: dict, rate: float) -> str:
+    """Yig'ilgan javoblar (FSM data) bo'yicha tayyor natija matni."""
+    turi, ish_joyi = data["kredit_turi"], data.get("ish_joyi", "")
+    summa, daromad, mavjud = data["kredit_summasi"], data["oylik_daromad"], data["mavjud_tolovlar"]
+    muddat = data.get("muddat") or min(TERMS[turi])
+    r = calculate_scoring(turi, summa, daromad, mavjud, ish_joyi, rate, muddat)
+    load, cap75 = r["load_pct"], raise_cap(turi, ish_joyi)
+
+    nomi = {"pensiya": "✅ Pensiya", "ish_haqi": "💼 Ish haqi", "hamkor": "🤝 Hamkor"}[turi]
+    if turi == "ish_haqi":
+        nomi += " (Budjet)" if ish_joyi == "budjet" else " (Xususiy)"
+    lines = ["📊 <b>SCORING NATIJASI</b>", "", f"👤 Kredit turi: {nomi}",
+             f"💰 So'ralgan summa: <b>{fmt(summa)}</b> so'm, {muddat} oy"]
+    if turi == "pensiya":
+        lines.append(f"🏦 Pensiya: <b>{fmt(daromad)}</b> so'm")
+    else:
+        lines += [f"📈 Yillik daromad: <b>{fmt(data.get('yillik_daromad', daromad))}</b> so'm",
+                  f"💵 Oylik daromad (×88%÷12): <b>{fmt(daromad)}</b> so'm"]
+    if mavjud > 0:
+        lines.append(f"📋 Mavjud kredit to'lovlari: <b>{fmt(mavjud)}</b> so'm")
+    lines += ["", f"📌 Annuitet oylik to'lov: <b>{fmt(r['ann_payment_requested'])}</b> so'm",
+              f"📌 Differensial 1-oy to'lov: <b>{fmt(r['diff_payment_requested'])}</b> so'm", "",
+              f"📊 Qarz yuki: <b>{load * 100:.1f}% {'&lt;' if r['status'] == 'ok' else '&gt;'} 50%</b>", ""]
+
+    if r["status"] == "ok":
+        lines.append("✅ <b>KREDIT AJRATILISHI MUMKIN</b>\nQo'shimcha daromad kerak emas.")
+    elif r["status"] == "extra":
+        jami = daromad + r["extra"]
+        lines += ["🟡 <b>QO'SHIMCHA DAROMAD BILAN MUMKIN</b>",
+                  f"➕ Kerak: oyiga kamida <b>{fmt(r['extra'])}</b> so'm qo'shimcha daromad",
+                  f"Shunda jami daromad {fmt(jami)} so'm bo'lib, qarz yuki 50% dan oshmaydi."]
+    else:
+        lines.append("❌ <b>KREDIT AJRATILISHI MUMKIN EMAS</b>")
+        if cap75 and load <= RAISED_LIMIT:
+            lines.append(f"⚠️ {fmt(cap75)} so'mdan katta summada 75% qo'llanmaydi, chegara 50%.")
+        else:
+            lines.append(f"⚠️ Qarz yuki {r['limit_pct'] * 100:.0f}% dan oshib ketdi.")
+
+    lines += ["", "──────────────────────────", "📈 <b>Eng ko'pi (qarz yuki &lt; 50%):</b>"]
+    names = {"ann": "🔵 Annuitet", "diff": "🟢 Differensial"}
+    for kind, name in names.items():
+        lines.append(f"{name}:")
+        for t, v in r["max_base"].items():
+            lines.append(f"  {t} oy → <b>{fmt(v[kind])}</b> so'm" if v[kind] else f"  {t} oy → ajratilmaydi")
+
+    if any(v for row in r["max_raised"].values() for v in row.values()):
+        lines += ["", "📈 <b>Qo'shimcha daromad bilan (75% gacha):</b>"]
+        for kind, name in names.items():
+            rows = [(t, v[kind]) for t, v in r["max_raised"].items() if v[kind]]
+            if rows:
+                lines.append(f"{name}:")
+                lines += [f"  {t} oy → <b>{fmt(s)}</b> (➕ {fmt(x)})" for t, (s, x) in rows]
+        lines.append("<i>➕ — oyiga qo'shilishi kerak bo'lgan daromad, so'm</i>")
+    return "\n".join(lines)
 
 
 # ===================== FSM =====================
@@ -192,6 +249,9 @@ class ScoringFSM(StatesGroup):
     muddat           = State()
     oylik_daromad    = State()
     mavjud_tolovlar  = State()
+
+
+BAD_SUM = "❗ Summani raqamda kiriting, masalan: 2 500 000 yoki 2,5 mln"
 
 
 # ===================== KLAVIATURALAR =====================
@@ -259,7 +319,14 @@ async def cb_kredit_turi(call: CallbackQuery, state: FSMContext):
     if not turi:
         return
 
-    await state.update_data(kredit_turi=turi, ish_joyi="")
+    product = await content.product(turi)
+    if not product or not product.get("rate"):
+        await state.clear()
+        await call.answer()
+        await call.message.edit_text("⚠️ Bu kredit turining foizi bazada topilmadi. Birozdan keyin qayta urining; "
+                                     "takrorlansa — bosh admin /tahrir da foizni kiritishi kerak.")
+        return
+    await state.update_data(kredit_turi=turi, ish_joyi="", rate=float(product["rate"]))
     await call.answer()
 
     # Izoh ko'rsatamiz
@@ -273,8 +340,7 @@ async def cb_kredit_turi(call: CallbackQuery, state: FSMContext):
             reply_markup=ish_joyi_kb(),
         )
     else:
-        min_s = 3_000_000
-        max_s = {"pensiya": 30_000_000, "hamkor": 20_000_000}.get(turi, 50_000_000)
+        min_s, max_s = 3_000_000, max_cap(turi)
         await state.update_data(min_summa=min_s, max_summa=max_s)
         await state.set_state(ScoringFSM.kredit_summasi)
         await call.message.answer(
@@ -304,8 +370,7 @@ async def cb_ish_joyi(call: CallbackQuery, state: FSMContext):
     await state.update_data(ish_joyi=ish_joyi)
     await call.answer()
 
-    min_s = 3_000_000
-    max_s = 40_000_000 if ish_joyi == "budjet" else 20_000_000
+    min_s, max_s = 3_000_000, max_cap("ish_haqi", ish_joyi)
 
     await state.update_data(
         min_summa=min_s,
@@ -323,13 +388,12 @@ async def cb_ish_joyi(call: CallbackQuery, state: FSMContext):
     )
 
 
-@router.message(ScoringFSM.kredit_summasi)
+@router.message(ScoringFSM.kredit_summasi, ~F.text.startswith("/"))
 async def get_kredit_summasi(message: Message, state: FSMContext):
-    val = re.sub(r"\D", "", message.text or "")
-    if not val:
-        await message.answer("❗ Faqat raqam kiriting:", reply_markup=cancel_kb())
+    summa = parse_sum(message.text)
+    if summa is None:
+        await message.answer(BAD_SUM, reply_markup=cancel_kb())
         return
-    summa = float(val)
     data_check = await state.get_data()
     min_s = data_check.get("min_summa", 3_000_000)
     max_s = data_check.get("max_summa", 300_000_000)
@@ -384,13 +448,12 @@ async def cb_muddat(call: CallbackQuery, state: FSMContext):
 
 
 
-@router.message(ScoringFSM.oylik_daromad)
+@router.message(ScoringFSM.oylik_daromad, ~F.text.startswith("/"))
 async def get_daromad(message: Message, state: FSMContext):
-    val = re.sub(r"\D", "", message.text or "")
-    if not val:
-        await message.answer("❗ Faqat raqam kiriting:", reply_markup=cancel_kb())
+    kiritilgan = parse_sum(message.text)
+    if kiritilgan is None:
+        await message.answer(BAD_SUM, reply_markup=cancel_kb())
         return
-    kiritilgan = float(val)
     if kiritilgan <= 0:
         await message.answer("❗ Daromad 0 dan katta bo'lishi kerak:", reply_markup=cancel_kb())
         return
@@ -414,120 +477,22 @@ async def get_daromad(message: Message, state: FSMContext):
     )
 
 
-@router.message(ScoringFSM.mavjud_tolovlar)
+@router.message(ScoringFSM.mavjud_tolovlar, ~F.text.startswith("/"))
 async def get_mavjud_tolovlar(message: Message, state: FSMContext):
-    val = re.sub(r"\D", "", message.text or "")
-    if val == "":
-        val = "0"
-    mavjud = float(val)
-    if mavjud < 0:
-        await message.answer("❗ Manfiy son kiritib bo'lmaydi:", reply_markup=cancel_kb())
+    mavjud = parse_sum(message.text)
+    if mavjud is None and message.text and not re.search(r"\d", message.text):
+        mavjud = 0                                   # "yo'q" deb yozilgan
+    if mavjud is None:
+        await message.answer(BAD_SUM, reply_markup=cancel_kb())
         return
 
     await state.update_data(mavjud_tolovlar=mavjud)
     data = await state.get_data()
     await state.clear()
-
-    turi            = data["kredit_turi"]
-    ish_joyi        = data.get("ish_joyi", "")
-    kredit_summasi  = data["kredit_summasi"]
-    oylik_daromad   = data["oylik_daromad"]
-    yillik_daromad  = data.get("yillik_daromad", oylik_daromad)
-    product         = await content.product(turi)
-    rate            = float(product["rate"]) if product and product.get("rate") else RATES[turi]
-
-    muddat = data.get("muddat", min(TERMS[turi]))
-
-    result = calculate_scoring(
-        kredit_turi=turi,
-        kredit_summasi=kredit_summasi,
-        oylik_daromad=oylik_daromad,
-        mavjud_tolovlar=mavjud,
-        ish_joyi=ish_joyi,
-        rate=rate,
-        muddat=muddat,
-    )
-
-    load_pct   = result["load_pct"]
-    limit_pct  = result["limit_pct"]
-    ok         = result["ok"]
-    max_loan   = result["max_loan"]
-    ann_pay    = result["ann_payment_requested"]
-    diff_pay   = result["diff_payment_requested"]
-
-    # ── Sarlavha ──
-    turi_nomi = {"pensiya": "✅ Pensiya", "ish_haqi": "💼 Ish haqi", "hamkor": "🤝 Hamkor"}[turi]
-    if turi == "ish_haqi":
-        ish_joyi_label = "Budjet" if ish_joyi == "budjet" else "Xususiy"
-        turi_nomi += f" ({ish_joyi_label})"
-
-    lines = [
-        f"📊 <b>SCORING NATIJASI</b>",
-        f"",
-        f"👤 Kredit turi: {turi_nomi}",
-        f"💰 So'ralgan summa: <b>{fmt(kredit_summasi)}</b> so'm",
-    ]
-    if turi == "pensiya":
-        lines.append(f"🏦 Pensiya: <b>{fmt(oylik_daromad)}</b> so'm")
-    else:
-        lines.append(f"📈 Yillik daromad: <b>{fmt(yillik_daromad)}</b> so'm")
-        lines.append(f"💵 Oylik daromad (×88%÷12): <b>{fmt(oylik_daromad)}</b> so'm")
-
-    if mavjud > 0:
-        lines.append(f"📋 Mavjud kredit to'lovlari: <b>{fmt(mavjud)}</b> so'm")
-
-    lines += [
-        f"",
-        f"── Hisoblash ({muddat} oy) ──",
-        f"📌 Annuitet oylik to'lov: <b>{fmt(ann_pay)}</b> so'm",
-        f"📌 Differensial 1-oy to'lov: <b>{fmt(diff_pay)}</b> so'm",
-        f"",
-        f"📊 Qarz yuki: <b>{load_pct*100:.1f}%</b> (chegara: {limit_pct*100:.0f}%)",
-        f"",
-    ]
-
-    # ── Qaror ──
-    if ok:
-        lines.append("✅ <b>KREDIT AJRATILISHI MUMKIN</b>")
-    else:
-        lines.append("❌ <b>KREDIT AJRATILISHI MUMKIN EMAS</b>")
-        lines.append(f"⚠️ Qarz yuki {load_pct*100:.1f}% — chegara {limit_pct*100:.0f}% dan oshib ketdi")
-
-    # ── Tanlangan muddat uchun holat ──
-    lines += ["", "──────────────────────────", ""]
-    icon   = "✅" if ok else "❌"
-    status = "beriladi" if ok else "berilmaydi"
-    lines.append(
-        f"  {icon} <b>{muddat} oy — {status}</b> "
-        f"(qarz yuki {load_pct*100:.1f}%)"
-    )
-
-    # ── Maksimal ajratilishi mumkin bo'lgan kredit ──
-    lines += ["", "──────────────────────────", "📈 <b>Maksimal ajratilishi mumkin:</b>", ""]
-
-    # Annuitet jadval
-    lines.append("🔵 <b>Annuitet:</b>")
-    for t, v in max_loan.items():
-        ann_max = int(v["ann"] // 100_000) * 100_000
-        if ann_max > 0:
-            lines.append(f"  {t} oy → <b>{fmt100k(v['ann'])}</b> so'm")
-        else:
-            lines.append(f"  {t} oy → ajratilmaydi")
-
-    lines.append("")
-    # Differensial jadval
-    lines.append("🟢 <b>Differensial:</b>")
-    for t, v in max_loan.items():
-        diff_max = int(v["diff"] // 100_000) * 100_000
-        if diff_max > 0:
-            lines.append(f"  {t} oy → <b>{fmt100k(v['diff'])}</b> so'm")
-        else:
-            lines.append(f"  {t} oy → ajratilmaydi")
-
     ortga_kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🔄 Yangi hisoblash", callback_data="sc_restart")],
     ])
-    await message.answer("\n".join(lines), parse_mode="HTML", reply_markup=ortga_kb)
+    await message.answer(result_text(data, data["rate"]), parse_mode="HTML", reply_markup=ortga_kb)
 
 
 # ===================== CANCEL / RESTART =====================

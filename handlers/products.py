@@ -138,7 +138,7 @@ async def ask_amount(msg: Message, state: FSMContext, p: dict):
                      f"Kredit summasini kiriting:\n({loan.fmt(lo)} – {loan.fmt(hi)}) so'm", reply_markup=BACK_KB)
 
 
-@router.message(CalcFSM.year)
+@router.message(CalcFSM.year, ~F.text.startswith("/"))
 async def on_year(msg: Message, state: FSMContext):
     year, now = loan.parse_int(msg.text), datetime.now(TZ).year
     if not year or not 2000 <= year <= now:
@@ -150,7 +150,7 @@ async def on_year(msg: Message, state: FSMContext):
     await ask_amount(msg, state, p)
 
 
-@router.message(CalcFSM.amount)
+@router.message(CalcFSM.amount, ~F.text.startswith("/"))
 async def on_amount(msg: Message, bot: Bot, state: FSMContext):
     p = (await state.get_data())["p"]
     amount, lo, hi = loan.parse_int(msg.text), p.get("min_amount") or 0, p["max_amount"]
@@ -166,7 +166,7 @@ async def on_amount(msg: Message, bot: Bot, state: FSMContext):
     await msg.answer(f"📆 Muddatni kiriting ({mmin} – {mmax}) oy:", reply_markup=BACK_KB)
 
 
-@router.message(CalcFSM.months)
+@router.message(CalcFSM.months, ~F.text.startswith("/"))
 async def on_months(msg: Message, bot: Bot, state: FSMContext):
     p = (await state.get_data())["p"]
     months, mmin = loan.parse_int(msg.text), p.get("min_months") or p["max_months"]
@@ -265,7 +265,7 @@ async def cmd_invite(msg: Message):
     await msg.answer(text, reply_markup=kb, disable_web_page_preview=True)
 
 
-@router.message(FreeCalcFSM.amount)
+@router.message(FreeCalcFSM.amount, ~F.text.startswith("/"))
 async def free_amount(msg: Message, state: FSMContext):
     v = loan.parse_int(msg.text)
     if not v or not 100_000 <= v <= 1_000_000_000:
@@ -275,22 +275,22 @@ async def free_amount(msg: Message, state: FSMContext):
     await msg.answer("📆 Kredit muddatini kiriting (1 – 360 oy):", reply_markup=CANCEL_KB)
 
 
-@router.message(FreeCalcFSM.months)
+@router.message(FreeCalcFSM.months, ~F.text.startswith("/"))
 async def free_months(msg: Message, state: FSMContext):
     v = loan.parse_int(msg.text)
     if not v or not 1 <= v <= 360:
         return await msg.answer("❗ 1 – 360 oy oralig'ida kiriting:", reply_markup=CANCEL_KB)
     await state.update_data(months=v)
     await state.set_state(FreeCalcFSM.rate)
-    await msg.answer("📊 Yillik foiz stavkasini kiriting (%):\n<i>Masalan: 49 | 17.5 | 32,4</i>",
+    await msg.answer("📊 Yillik foiz stavkasini kiriting (%):\n<i>Masalan: 20 | 17.5 | 22,4</i>",
                      reply_markup=CANCEL_KB)
 
 
-@router.message(FreeCalcFSM.rate)
+@router.message(FreeCalcFSM.rate, ~F.text.startswith("/"))
 async def free_rate(msg: Message, bot: Bot, state: FSMContext):
     rate = loan.parse_float(msg.text)
     if rate is None or not 0 < rate < 200:
-        return await msg.answer("❗ Foizni to'g'ri kiriting (masalan: 49 yoki 17.5):", reply_markup=CANCEL_KB)
+        return await msg.answer("❗ Foizni to'g'ri kiriting (masalan: 20 yoki 17.5):", reply_markup=CANCEL_KB)
     data = await state.get_data()
     await state.clear()
     left = await referral.consume(msg.from_user.id)

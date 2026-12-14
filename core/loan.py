@@ -37,7 +37,7 @@ def parse_int(text: str | None) -> int | None:
 
 
 def parse_float(text: str | None) -> float | None:
-    """49 | 17.5 | 32,4 -> float"""
+    """20 | 17.5 | 22,4 -> float"""
     cleaned = re.sub(r"[^0-9.]", "", (text or "").replace(",", "."))
     if cleaned.count(".") > 1:
         i = cleaned.index(".")

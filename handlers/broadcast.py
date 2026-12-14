@@ -68,7 +68,7 @@ async def cmd_broadcast(msg: Message, state: FSMContext):
                      reply_markup=COLLECT_KB)
 
 
-@router.message(BroadcastFSM.collecting)
+@router.message(BroadcastFSM.collecting, ~F.text.startswith("/"))
 async def collect(msg: Message, state: FSMContext):
     items = (await state.get_data()).get("items", [])
     chat, mid = parse_tg_link(msg.text or "")
@@ -140,6 +140,8 @@ async def deliver(ids: list[int], send_one, status: Message) -> list[int]:
 async def send(call: CallbackQuery, state: FSMContext, bot: Bot):
     items = (await state.get_data()).get("items", [])
     await state.clear()
+    if not items:                  # tugma ikki marta bosilgan: birinchisi yuborayapti
+        return await call.answer()
     ids = await users.active_ids()
     if not ids:
         return await call.answer("❌ Foydalanuvchilar topilmadi!", show_alert=True)

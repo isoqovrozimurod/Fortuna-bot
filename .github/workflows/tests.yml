@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04          # .python-version dagi 3.11.11 shu tizimda bor
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

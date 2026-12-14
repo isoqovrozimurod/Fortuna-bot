@@ -5,6 +5,7 @@ Sertifikat rasmi nusxaga kirmaydi (og'ir) — kerak bo'lganda qaytadan chiziladi
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import zipfile
@@ -63,21 +64,25 @@ def table_sql(t: dict, rows: list[dict]) -> str:
     return f"-- {t['name']}: {len(rows)} qator\n{sql}\n"
 
 
+def pack(data: list[tuple[dict, list[dict]]]) -> bytes:
+    """Yuklangan jadvallardan zip yasaydi (og'ir qism: alohida oqimda ishlaydi)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("OQING.txt", HELP.format(when=f"{datetime.now(TZ):%d.%m.%Y %H:%M}", tables="\n".join(
+            f"  {k}: {v}" for k, v in sorted((t["name"], len(rows)) for t, rows in data))))
+        z.write(ROOT / "sql" / "bot_schema.sql", "1_bot_schema.sql")
+        z.write(ROOT / "sql" / "kassa_schema.sql", "2_kassa_schema.sql")
+        z.writestr("3_malumotlar.sql", "begin;\n\n" + "".join(table_sql(t, rows) for t, rows in data) + "commit;\n")
+    return buf.getvalue()
+
+
 async def make() -> tuple[bytes, dict]:
     """(zip, {"size": baza hajmi, "rows": {jadval: qatorlar}})."""
     info = await db.rpc("backup_info")
-    parts, counts = [], {}
+    data = []
     for t in ordered(info["tables"]):
         blank = EMPTY.get(t["name"], {})
         rows = await db.select_all(t["name"], select=",".join(c for c in t["cols"] if c not in blank), order=",".join(t["pk"]))
         if rows:
-            parts.append(table_sql(t, [{**r, **blank} for r in rows]))
-            counts[t["name"]] = len(rows)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("OQING.txt", HELP.format(when=f"{datetime.now(TZ):%d.%m.%Y %H:%M}",
-                                            tables="\n".join(f"  {k}: {v}" for k, v in sorted(counts.items()))))
-        z.write(ROOT / "sql" / "bot_schema.sql", "1_bot_schema.sql")
-        z.write(ROOT / "sql" / "kassa_schema.sql", "2_kassa_schema.sql")
-        z.writestr("3_malumotlar.sql", "begin;\n\n" + "".join(parts) + "commit;\n")
-    return buf.getvalue(), {"size": int(info["size"]), "rows": counts}
+            data.append((t, [{**r, **blank} for r in rows]))
+    return await asyncio.to_thread(pack, data), {"size": int(info["size"]), "rows": {t["name"]: len(rows) for t, rows in data}}

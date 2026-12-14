@@ -23,6 +23,8 @@ from aiogram import Router, types
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile
 
+from core.config import TZ
+
 logger = logging.getLogger(__name__)
 router = Router()
 
@@ -236,15 +238,22 @@ async def _draw_table(banks, today: str) -> BufferedInputFile:
 # tayyor rasmni kun davomida qayta ishlatamiz. Bu ham aniq.uz ga
 # keraksiz so'rovlarni, ham qayta chizishni oldini oladi.
 
-_cache: dict = {"date": "", "file_id": None}
+_cache: dict = {"slot": None, "file_id": None}
+UPDATE_HOUR = 9
+
+
+def _slot(now: datetime.datetime) -> tuple[datetime.date, bool]:
+    """Kesh kaliti (Toshkent vaqti): 09:00 gacha olingan eski kurs kun bo'yi ko'rsatilib qolmasin."""
+    return now.date(), now.hour >= UPDATE_HOUR
 
 
 @router.message(Command("valyuta"))
 async def valyuta_handler(msg: types.Message):
-    today = datetime.date.today().strftime("%d.%m.%Y")
+    now = datetime.datetime.now(TZ)
+    today, slot = now.strftime("%d.%m.%Y"), _slot(now)
 
     # Keshdagi tayyor rasm (file_id) bo'lsa — darhol yuboramiz
-    if _cache["date"] == today and _cache["file_id"]:
+    if _cache["slot"] == slot and _cache["file_id"]:
         try:
             await msg.answer_photo(photo=_cache["file_id"])
             return
@@ -282,7 +291,7 @@ async def valyuta_handler(msg: types.Message):
         sent  = await msg.answer_photo(photo=photo)
         # Keyingi so'rovlar uchun file_id ni keshlaymiz
         if sent.photo:
-            _cache["date"]    = today
+            _cache["slot"]    = slot
             _cache["file_id"] = sent.photo[-1].file_id
     except Exception as e:
         logger.error(f"Valyuta jadvalini chizishda xato: {e}")

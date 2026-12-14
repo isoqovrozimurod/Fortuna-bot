@@ -44,6 +44,15 @@ temp/              eski rasmlar (media omborida kalit bo'lmasa zaxira sifatida)
    `python tools/migrate_sheets_to_supabase.py` (sinov) → `--apply` → `--apply --media`.
 4. Ikkala servisni qayta deploy qiling.
 
+## Testlar
+
+```
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+GitHub'ga har yuklashda o'zi ishlaydi (`.github/workflows/tests.yml`). Testlar haqiqiy bazaga va Telegramga ulanmaydi.
+
 ## Bosh admin buyruqlari
 
 - `/panel` — web panel havolasi (5 daqiqa, bir martalik). `/panel_yopish` — barcha sessiyalarni yopish.

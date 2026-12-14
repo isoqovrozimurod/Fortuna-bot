@@ -506,6 +506,8 @@ async def cb_cancel(call: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "sc_restart")
 async def cb_restart(call: CallbackQuery, state: FSMContext):
+    if not await is_staff(call.from_user.id):           # eski xabardagi tugma: odam ishdan ketgan bo'lishi mumkin
+        return await call.answer("⛔ Bu bo'lim faqat xodimlar uchun.", show_alert=True)
     await state.clear()
     await call.answer()
     await call.message.edit_reply_markup(reply_markup=None)

@@ -6,7 +6,7 @@ python-dotenv==1.0.1
 aiohttp==3.9.5
 
 # Rejalashtirilgan ishlar
-apscheduler>=3.10
+apscheduler==3.11.3
 
 # Upstash Redis (polling va umumiy ishlar qulfi)
 upstash-redis==1.0.0
@@ -16,9 +16,9 @@ gspread==6.1.2
 google-auth==2.35.0
 
 # Kassa: rasm, PDF, Excel
-Pillow
-pypdf>=4.0
-openpyxl
+Pillow==13.0.0
+pypdf==7.3.1
+openpyxl==3.1.5
 
 # Tanlov sertifikati: QR-kod
 segno==1.6.6

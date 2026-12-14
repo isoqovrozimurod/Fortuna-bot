@@ -100,9 +100,14 @@ async def main() -> None:
     if not settings.bot_token:
         logger.critical("BOT_TOKEN topilmadi")
         raise SystemExit(1)
-    http = keep_alive()
     bot = Bot(settings.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML),
               session=AiohttpSession(timeout=60))
+
+    async def tell_admin(text: str) -> None:
+        if settings.admin_id:
+            await bot.send_message(settings.admin_id, text)
+
+    http = keep_alive(tell_admin)
     redis, locks, schedulers, code = build_redis(), [], [], 0
     tag = f"{settings.instance_id}:{uuid.uuid4().hex}"
     try:

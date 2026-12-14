@@ -6,6 +6,7 @@ import re
 from math import atan2, cos, radians, sin, sqrt
 
 import aiohttp
+from yarl import URL
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,10 @@ _PATTERNS = [re.compile(p) for p in (
 )]
 _cache: dict[str, tuple[float, float] | None] = {}
 
+# Server faqat Google Maps havolasini ochadi: boshqa (shu jumladan ichki) manzillarga so'rov ketmaydi
+_HOSTS = ("goo.gl", "google.com", "google.ru", "google.co.uz")
+_MAX_HOPS, _MAX_BYTES = 6, 3 * 1024 * 1024
+
 
 def parse_coords(text: str | None) -> tuple[float, float] | None:
     for p in _PATTERNS:
@@ -25,6 +30,35 @@ def parse_coords(text: str | None) -> tuple[float, float] | None:
             lat, lng = float(m.group(1)), float(m.group(2))
             if -90 <= lat <= 90 and -180 <= lng <= 180:
                 return lat, lng
+    return None
+
+
+def is_map_url(url: URL) -> bool:
+    host = (url.host or "").lower()
+    return (url.scheme in ("http", "https") and url.port in (80, 443)
+            and any(host == h or host.endswith("." + h) for h in _HOSTS))
+
+
+async def _open(url: URL) -> tuple[float, float] | None:
+    """Havolani qadam-baqadam ochadi: har bir yo'naltirish manzili ham tekshiriladi."""
+    async with aiohttp.ClientSession(headers={"User-Agent": "Mozilla/5.0"},
+                                     timeout=aiohttp.ClientTimeout(total=15)) as s:
+        for _ in range(_MAX_HOPS):
+            if coords := parse_coords(str(url)):
+                return coords
+            if not is_map_url(url):
+                logger.warning("Google Maps havolasi emas, ochilmadi: %s", url.host)
+                return None
+            async with s.get(url, allow_redirects=False) as r:
+                if r.status in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                    url = url.join(URL(r.headers["Location"]))
+                    continue
+                body = bytearray()
+                async for chunk in r.content.iter_chunked(64 * 1024):
+                    body += chunk
+                    if len(body) >= _MAX_BYTES:
+                        break
+                return parse_coords(body.decode(r.charset or "utf-8", "ignore"))
     return None
 
 
@@ -39,10 +73,7 @@ async def resolve_coords(text: str | None) -> tuple[float, float] | None:
     if text in _cache:
         return _cache[text]
     try:
-        async with aiohttp.ClientSession(headers={"User-Agent": "Mozilla/5.0"}) as s:
-            async with s.get(text, allow_redirects=True,
-                             timeout=aiohttp.ClientTimeout(total=15)) as r:
-                coords = parse_coords(str(r.url)) or parse_coords(await r.text(errors="ignore"))
+        coords = await _open(URL(text))
     except Exception as e:  # noqa: BLE001
         logger.warning("Koordinata olinmadi (%s): %s", text[:60], e)
     _cache[text] = coords

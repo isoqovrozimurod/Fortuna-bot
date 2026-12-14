@@ -9,6 +9,7 @@ Zaxira nusxa — haftada bir marta butun baza (core/backup.py) bosh adminning sh
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import html
 import io
@@ -163,7 +164,7 @@ async def build(keys: list[str]) -> bytes:
         label, fn = SHEETS[k]
         headers, rows = await fn()
         sheets.append((label.split(" ", 1)[1], headers, rows))
-    return to_xlsx(sheets)
+    return await asyncio.to_thread(to_xlsx, sheets)          # bot javob berishda davom etsin
 
 
 async def send_report(bot: Bot, chat_id: int, keys: list[str], caption: str) -> None:

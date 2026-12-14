@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Testlar
+pytest==9.2.0

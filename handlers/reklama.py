@@ -44,22 +44,40 @@ def in_group(m: Message) -> bool:
 _known: set[int] = set()
 
 
-async def register(user, revive: bool = False) -> bool:
-    """Xodimni ro'yxatga oladi. True — yangi qo'shildi."""
+async def notify_new(bot: Bot, user, back: bool) -> None:
+    """Xodimlar ro'yxatiga kimdir tushganini bosh admin darhol bilsin."""
+    if not settings.admin_id or user.id == settings.admin_id:
+        return
+    uname = f" · @{html.escape(user.username)}" if user.username else ""
+    title = "🔄 <b>Xodim guruhga qaytdi</b>" if back else "🆕 <b>Xodimlar ro'yxatiga yangi odam tushdi</b>"
+    with contextlib.suppress(Exception):
+        await bot.send_message(settings.admin_id, f"{title}\n\n👤 {mention(user.id, user.full_name or 'Ismsiz')}{uname}\n"
+                               f"🆔 <code>{user.id}</code>\n\nXodim bo'lmasa: uni guruhdan chiqaring yoki "
+                               f"/panel → Xodimlar bo'limida holatini «{LEFT}» qiling.")
+
+
+async def register(user, revive: bool = False, bot: Bot | None = None) -> bool:
+    """Xodimni ro'yxatga oladi. True — yangi qo'shildi. bot berilsa — bosh adminga xabar boradi.
+
+    Guruhda ikkala bot ham bo'lishi mumkin: bazadagi qatorni haqiqatan o'zgartirgan bittasi xabar beradi.
+    """
     if user is None or user.is_bot or (user.id in _known and not revive):
         return False
     parts = (user.full_name or "").split(" ", 1)
     row = {"id": user.id, "username": user.username, "first_name": parts[0],
            "last_name": parts[1] if len(parts) > 1 else ""}
     try:
+        changed = None
         existed = bool(await db.select("staff", select="id", id=f"eq.{user.id}"))
         if existed and revive:      # qaytgan xodim: admin tahrirlagan ism-familiya saqlanadi
-            await db.update("staff", {"status": "Faol"}, id=f"eq.{user.id}")
+            changed = await db.update("staff", {"status": "Faol"}, returning=True, id=f"eq.{user.id}", status="neq.Faol")
         elif not existed:
-            await db.upsert("staff", row, on_conflict="id", ignore=True)
+            changed = await db.upsert("staff", row, on_conflict="id", ignore=True, returning=True)
         _known.add(user.id)
         if not existed:
             await staff_ids(force=True)
+        if changed and bot:
+            await notify_new(bot, user, back=existed)
         return not existed
     except DBError as e:
         logger.error("Xodim saqlanmadi (%s): %s", user.id, e)
@@ -115,9 +133,9 @@ async def report(bot: Bot, text: str, chat_id: int = 0) -> None:
 
 
 @router.chat_member(ChatMemberUpdatedFilter(IS_NOT_MEMBER >> IS_MEMBER))
-async def on_join(event: ChatMemberUpdated):
+async def on_join(event: ChatMemberUpdated, bot: Bot):
     if event.chat.id == settings.group_id:
-        await register(event.new_chat_member.user, revive=True)
+        await register(event.new_chat_member.user, revive=True, bot=bot)
 
 
 @router.chat_member(ChatMemberUpdatedFilter(IS_MEMBER >> IS_NOT_MEMBER))
@@ -151,7 +169,7 @@ async def on_screenshot(msg: Message, bot: Bot):
     u = msg.from_user
     if u is None or u.is_bot:
         return
-    await register(u)
+    await register(u, bot=bot)
     file_uid = msg.photo[-1].file_unique_id if msg.photo else msg.document.file_unique_id
     try:
         count = await db.rpc("ad_register", {"p_staff": u.id, "p_day": msg.date.astimezone(TZ).date().isoformat(),
@@ -188,9 +206,9 @@ async def on_screenshot(msg: Message, bot: Bot):
 
 
 @router.message(F.func(in_group), F.func(lambda m: not (m.text or "").startswith("/")))
-async def on_group_message(msg: Message):
+async def on_group_message(msg: Message, bot: Bot):
     """Guruhga yozgan har kim xodimlar ro'yxatiga tushadi (buyruqlar chetlab o'tiladi)."""
-    await register(msg.from_user)
+    await register(msg.from_user, bot=bot)
 
 
 # ── Sheets'dagidek jadval (panel va /download uchun) ──────────────────────
@@ -524,8 +542,8 @@ async def cmd_start_register(msg: Message):
 
 
 @router.callback_query(F.data == "ad_reg")
-async def cb_register(call: CallbackQuery):
-    new = await register(call.from_user, revive=True)
+async def cb_register(call: CallbackQuery, bot: Bot):
+    new = await register(call.from_user, revive=True, bot=bot)
     await call.answer("✅ Ro'yxatga olindingiz!" if new else "✅ Allaqachon bazadasiz.", show_alert=True)
 
 

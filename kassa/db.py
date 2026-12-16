@@ -9,7 +9,7 @@ from datetime import date, datetime
 
 import aiohttp
 
-from .config import FIELDS, STATUS_SAVED, STATUS_SENT, TZ
+from .config import FIELDS, OWN_BRANCH, SOURCE_KIND, STATUS_SAVED, STATUS_SENT, TZ
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,27 @@ class SupabaseDB:
              ("order", "sana.asc"), ("select", "*")],
         )
 
-    async def save(self, sana: date, boshi: int, boshi_qolda: bool, vals: dict, kim: int) -> dict:
+    async def recent_banks(self, limit: int = 8) -> list[str]:
+        """Oxirgi hisobotlarda yozilgan bank nomlari (yangisi birinchi, takrorsiz)."""
+        rows = await self._req(
+            "GET", "kassa_hisobot",
+            {"select": "manba", "bank": "gt.0", "order": "sana.desc", "limit": "120"},
+        )
+        out: list[str] = []
+        for r in rows or []:
+            name = ((r.get("manba") or {}).get("bank") or "").strip()
+            if name and name.lower() not in {x.lower() for x in out}:
+                out.append(name)
+        return out[:limit]
+
+    async def branch_names(self) -> list[str]:
+        """Filiallar ro'yxati (bot jadvalidan), o'zimiznikisiz."""
+        rows = await self._req("GET", "branches", {"select": "name", "order": "id.asc"})
+        return [r["name"] for r in rows or []
+                if r.get("name") and OWN_BRANCH not in r["name"].lower().replace("‘", "'")]
+
+    async def save(self, sana: date, boshi: int, boshi_qolda: bool, vals: dict, kim: int,
+                   manba: dict | None = None) -> dict:
         old = await self.get(sana)
         body = {
             "sana": sana.isoformat(),
@@ -82,6 +102,9 @@ class SupabaseDB:
         }
         for k, _, _, _ in FIELDS:
             body[k] = int(vals.get(k, 0))
+        # nom faqat summasi bor qatorga yoziladi
+        body["manba"] = {k: v for k, v in (manba or {}).items()
+                         if k in SOURCE_KIND and v and int(vals.get(k, 0)) > 0}
         rows = await self._req(
             "POST", "kassa_hisobot", {"on_conflict": "sana"}, body,
             prefer="resolution=merge-duplicates,return=representation",

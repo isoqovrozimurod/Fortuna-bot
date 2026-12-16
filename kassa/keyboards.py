@@ -12,7 +12,7 @@ def btn(text: str, data: str) -> InlineKeyboardButton:
 
 def kb_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [btn("📝 Asosiy (3 ta)", "ks:mode:asosiy"), btn("📋 Hammasini kiritish", "ks:mode:hammasi")],
+        [btn("📝 Asosiy (2 ta)", "ks:mode:asosiy"), btn("📋 Hammasini kiritish", "ks:mode:hammasi")],
         [btn("📅 Boshqa sana", "ks:date")],
         [btn("❌ Yopish", "ks:cancel")],
     ])

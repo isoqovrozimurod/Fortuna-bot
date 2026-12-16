@@ -80,6 +80,8 @@ class FakeDB:
     def __init__(self):
         self.rows = {}
         self.fail_send_unmark = 0
+        self.banks = ["Xalq banki"]
+        self.branches = ["Jizzax filiali", "Zomin filiali", "Do'stlik filiali"]
 
     async def get(self, sana):
         r = self.rows.get(sana.isoformat())
@@ -92,10 +94,17 @@ class FakeDB:
     async def month(self, y, m):
         return [dict(self.rows[k]) for k in sorted(self.rows) if k.startswith(f"{y}-{m:02d}")]
 
-    async def save(self, sana, boshi, qolda, vals, kim):
+    async def recent_banks(self, limit=8):
+        return list(self.banks)
+
+    async def branch_names(self):
+        return list(self.branches)
+
+    async def save(self, sana, boshi, qolda, vals, kim, manba=None):
         old = self.rows.get(sana.isoformat())
         row = make_row(sana, boshi, vals, versiya=(old["versiya"] + 1) if old else 1)
         row["kun_boshiga_qolda"] = qolda
+        row["manba"] = {k: v for k, v in (manba or {}).items() if vals.get(k)}
         self.rows[sana.isoformat()] = row
         return dict(row)
 
@@ -205,10 +214,9 @@ def test_full_flow_asosiy_save_and_send(h):
         await h.press("ks:mode:asosiy")
         assert "birinchi" in h.last_text().lower()          # kechagi hisobot yo'q
         await h.text("646 882 350")                         # kun boshiga
-        assert "1/3" in h.last_text()
+        assert "1/2" in h.last_text()
         await h.text("90740600")                            # mijoz
-        await h.press("ks:zero:1")                          # bank = 0
-        await h.text("164000000")                           # kredit
+        await h.text("164000000")                           # kredit (bank asosiyda so'ralmaydi)
         assert "573 622 950" in h.last_text()               # tasdiqlash oynasi
         await h.press("ks:save")
         row = h.db.rows["2026-11-16"]
@@ -236,7 +244,7 @@ def test_prev_balance_suggested_and_manual_override_flagged(h):
         assert "150" in h.last_text() and "To'g'rimi" in h.last_text()
         await h.press("ks:boshi:edit")
         await h.text("140")
-        for v in ("10", "0", "0"):
+        for v in ("10", "0"):
             await h.text(v)
         assert "qo'lda o'zgartirilgan" in h.last_text()
         await h.press("ks:save")
@@ -249,7 +257,7 @@ def test_negative_balance_blocked(h):
         await h.text("/kassa")
         await h.press("ks:mode:asosiy")
         await h.text("100")
-        await h.text("0"); await h.text("0"); await h.text("500")
+        await h.text("0"); await h.text("500")
         assert "manfiy" in h.last_text()
         await h.press("ks:save")
         assert "2026-11-16" not in h.db.rows
@@ -266,7 +274,7 @@ def test_bad_input_keeps_state(h):
         await h.text("abc")
         assert "Faqat raqam" in h.last_text()
         await h.text("20")
-        assert "2/3" in h.last_text()
+        assert "2/2" in h.last_text()
     run(go())
 
 
@@ -298,7 +306,7 @@ def test_edit_after_send_marks_corrected(h):
         assert "YUBORILGAN" in h.last_text()                 # ogohlantirish
         await h.press("ks:mode:asosiy")
         await h.text("100")
-        await h.text("60"); await h.text("0"); await h.text("0")
+        await h.text("60"); await h.text("0")
         await h.press("ks:save")
         assert h.db.rows["2026-11-16"]["versiya"] == 2 and h.db.rows["2026-11-16"]["status"] == "saqlangan"
         await h.press("ks:send:2026-11-16")
@@ -328,3 +336,128 @@ def test_hisobot_and_oy_commands(h):
         t = h.last_text()
         assert "Noyabr 2026" in t and "573 622 950" in t and "Hisobot kiritilmagan kunlar" in t
     run(go())
+
+
+# ───────── Pul qaysi bank/filialdan (manba) ─────────
+
+def test_source_helpers():
+    assert klogic.clean_source("  A'loqabank  ") == "A'loqabank"
+    assert klogic.clean_source("Xalq   banki") == "Xalq banki"
+    assert klogic.clean_source("a") is None and klogic.clean_source("x" * 41) is None
+    assert klogic.clean_source("/kassa") is None
+    assert klogic.short_branch("Jizzax filiali") == "Jizzax"
+    assert klogic.short_branch("Zomin") == "Zomin"
+    assert klogic.label_with_source("bank", {"bank": "A'loqabank"}) == "Bankdan olingan pul (A'loqabank)"
+    assert klogic.label_with_source("bank", {}) == "Bankdan olingan pul"
+    assert klogic.label_with_source("bank", None) == "Bankdan olingan pul"
+
+
+def test_render_with_long_source_names():
+    for manba in ({"bank": "A'loqabank"},
+                  {"bank": "Xalq banki, Agrobank va Ipoteka", "boshqa_filialga": "Pastdarg'om",
+                   "boshqa_filialdan": "Xo'jaobod"}):
+        row = sample_row(vals={"bank": 5, "boshqa_filialdan": 1, "boshqa_filialga": 1})
+        row["manba"] = manba
+        img = Image.open(io.BytesIO(krender.render_report(row)))
+        assert img.format == "PNG"
+        if os.getenv("KASSA_SAVE_PNG"):
+            img.save(os.getenv("KASSA_SAVE_PNG").replace(".png", f"_{len(manba)}.png"))
+    lines, f = krender._fit_label("Bankdan olingan pul (Xalq banki, Agrobank va Ipoteka)", 516, 50, 38, 32)
+    assert len(lines) == 2 and max(f.getlength(x) for x in lines) <= 516
+
+
+def test_flow_asks_bank_and_branch_names(h):
+    async def go():
+        await h.text("/kassa")
+        await h.press("ks:mode:hammasi")
+        await h.text("1000")                                 # boshi
+        await h.text("100")                                  # 1 mijoz
+        await h.text("5000")                                 # 2 bank
+        t = h.last_text()
+        assert "Qaysi bankdan" in t and "2/8" not in t
+        kb = [c for c in h.session.calls if isinstance(c, SendMessage)][-1].reply_markup
+        assert kb.inline_keyboard[0][0].text == "Xalq banki"   # oldin yozilgan bank
+        await h.text("A'loqabank")                           # yozib kiritildi
+        assert "3/8" in h.last_text()
+        await h.text("300")                                  # 3 boshqa filialdan
+        assert "Qaysi filialdan" in h.last_text()
+        names = [b.text for r in [c for c in h.session.calls if isinstance(c, SendMessage)][-1]
+                 .reply_markup.inline_keyboard for b in r]
+        assert "Jizzax" in names and "Zomin" in names        # "filiali" so'zisiz
+        await h.press("ks:src:2:0")                          # Jizzax
+        assert "4/8" in h.last_text()
+        await h.press("ks:zero:3")                           # 4 qarz olindi
+        await h.press("ks:zero:4")                           # 5 kredit
+        await h.press("ks:zero:5")                           # 6 oziq-ovqat
+        await h.text("200")                                  # 7 boshqa filialga
+        assert "Qaysi filialga" in h.last_text()
+        await h.press("ks:src:2:1")                          # eskirgan tugma (3-qatorniki)
+        assert "Qaysi filialga" in h.last_text()
+        await h.press("ks:src:6:1")                          # Zomin
+        await h.press("ks:zero:7")                           # 8 qarz berildi
+        t = h.last_text()
+        assert "Bankdan olingan pul (A'loqabank): <b>5 000</b>" in t
+        assert "Boshqa filialdan olindi (Jizzax)" in t and "Boshqa filialga jo'natildi (Zomin)" in t
+        await h.press("ks:save")
+        row = h.db.rows["2026-11-16"]
+        assert row["manba"] == {"bank": "A'loqabank", "boshqa_filialdan": "Jizzax", "boshqa_filialga": "Zomin"}
+        assert row["qoldiq"] == 1000 + 100 + 5000 + 300 - 200
+    run(go())
+
+
+def test_source_not_asked_for_zero_and_back_returns_to_amount(h):
+    async def go():
+        await h.text("/kassa")
+        await h.press("ks:mode:hammasi")
+        await h.text("1000")
+        await h.text("100")
+        await h.text("50")                                   # bank — xato summa
+        assert "Qaysi bankdan" in h.last_text()
+        await h.text("x")                                    # juda qisqa nom
+        assert "2–40" in h.last_text()
+        await h.press("ks:srcback:1")                        # summaga qaytish
+        assert "2/8" in h.last_text()
+        await h.press("ks:zero:1")                           # bank = 0 — nom so'ralmaydi
+        assert "3/8" in h.last_text()
+        for i in range(2, 8):
+            await h.press(f"ks:zero:{i}")
+        await h.press("ks:save")
+        row = h.db.rows["2026-11-16"]
+        assert row["bank"] == 0 and row["manba"] == {}
+    run(go())
+
+
+def test_db_save_keeps_source_only_for_filled_rows(monkeypatch):
+    db = kdb.SupabaseDB("https://x.supabase.co", "sb_secret_x")
+    calls = []
+
+    async def fake_req(method, table, params=None, body=None, prefer=None):
+        calls.append((method, table, params, body))
+        if method == "GET":
+            return []
+        return [dict(body or {})]
+
+    monkeypatch.setattr(db, "_req", fake_req)
+    run(db.save(date(2026, 11, 16), 100, False, {"bank": 5, "boshqa_filialga": 0}, 1,
+                {"bank": "A'loqabank", "boshqa_filialga": "Zomin", "oziq_ovqat": "x"}))
+    body = [c for c in calls if c[0] == "POST" and c[1] == "kassa_hisobot"][0][3]
+    assert body["manba"] == {"bank": "A'loqabank"}
+
+
+def test_db_lists_banks_and_branches(monkeypatch):
+    db = kdb.SupabaseDB("https://x.supabase.co", "sb_secret_x")
+
+    async def fake_req(method, table, params=None, body=None, prefer=None):
+        if table == "branches":
+            return [{"name": "Jizzax filiali"}, {"name": "G'allaorol filiali"}, {"name": "G‘allaorol filiali"}]
+        return [{"manba": {"bank": "Xalq banki"}}, {"manba": {}}, {"manba": None},
+                {"manba": {"bank": "xalq banki"}}, {"manba": {"bank": "A'loqabank"}}]
+
+    monkeypatch.setattr(db, "_req", fake_req)
+    assert run(db.branch_names()) == ["Jizzax filiali"]
+    assert run(db.recent_banks()) == ["Xalq banki", "A'loqabank"]
+
+
+def test_quick_mode_has_two_fields():
+    assert [k for k, _ in khandlers.active_fields("asosiy")] == ["mijoz_tushum", "berilgan_kredit"]
+    assert len(khandlers.active_fields("hammasi")) == 8

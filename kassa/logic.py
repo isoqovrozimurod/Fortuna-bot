@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 
-from .config import IN_KEYS, MAX_AMOUNT, OUT_KEYS, TZ
+from .config import IN_KEYS, LABELS, MAX_AMOUNT, OUT_KEYS, SOURCE_MAX_LEN, TZ
 
 
 def compute(boshi: int, vals: dict) -> dict:
@@ -73,3 +73,22 @@ def today_tz() -> date:
 def net_income(row: dict) -> int:
     """Kun ichidagi tushum (boshiga qoldiqsiz)."""
     return int(row["jami_tushum"]) - int(row["kun_boshiga"])
+
+
+def clean_source(text: str | None) -> str | None:
+    """Bank/filial nomi: ortiqcha bo'shliqsiz, 2-40 belgi. Yaroqsiz bo'lsa None."""
+    s = re.sub(r"\s+", " ", (text or "")).strip()
+    if not 2 <= len(s) <= SOURCE_MAX_LEN or s.startswith("/"):
+        return None
+    return s
+
+
+def short_branch(name: str) -> str:
+    """'Jizzax filiali' -> 'Jizzax' (hisobot katagiga sig'ishi uchun)."""
+    return re.sub(r"\s+filiali\s*$", "", (name or "").strip(), flags=re.I) or (name or "").strip()
+
+
+def label_with_source(key: str, manba: dict | None) -> str:
+    """'Bankdan olingan pul' + manba -> 'Bankdan olingan pul (A'loqabank)'."""
+    name = (manba or {}).get(key)
+    return f"{LABELS[key]} ({name})" if name else LABELS[key]

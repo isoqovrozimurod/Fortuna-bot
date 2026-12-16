@@ -31,7 +31,7 @@ MONTHS_UZ = [
 # (kalit, yorliq, tur, asosiy_rejimda_bormi) — hisobotdagi qatorlar tartibida
 FIELDS: list[tuple[str, str, str, bool]] = [
     ("mijoz_tushum",    "Mijozlardan tushum",        "in",  True),
-    ("bank",            "Bankdan olingan pul",       "in",  True),
+    ("bank",            "Bankdan olingan pul",       "in",  False),
     ("boshqa_filialdan", "Boshqa filialdan olindi",  "in",  False),
     ("qarz_olindi",     "Qarz shartnoma olindi",     "in",  False),
     ("berilgan_kredit", "Berilgan kredit",           "out", True),
@@ -42,6 +42,17 @@ FIELDS: list[tuple[str, str, str, bool]] = [
 IN_KEYS = [k for k, _, t, _ in FIELDS if t == "in"]
 OUT_KEYS = [k for k, _, t, _ in FIELDS if t == "out"]
 LABELS = {k: lbl for k, lbl, _, _ in FIELDS}
+
+# Pul qayerdan kelgani / qayerga ketgani so'raladigan qatorlar: kalit -> nima so'raladi.
+# Nom hisobot rasmida chap katakda qavs ichida chiqadi: "Bankdan olingan pul (A'loqabank)".
+SOURCE_KIND = {"bank": "bank", "boshqa_filialdan": "filial", "boshqa_filialga": "filial"}
+SOURCE_QUESTION = {
+    "bank": "Qaysi bankdan olindi?",
+    "boshqa_filialdan": "Qaysi filialdan olindi?",
+    "boshqa_filialga": "Qaysi filialga jo'natildi?",
+}
+SOURCE_MAX_LEN = 40
+OWN_BRANCH = "allaorol"   # o'z filialimiz (G'allaorol) ro'yxatda ko'rsatilmaydi
 
 
 # ───────────────────────── Sozlamalar ─────────────────────────

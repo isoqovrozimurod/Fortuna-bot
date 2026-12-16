@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import logging
 import re
 from datetime import date, timedelta
@@ -13,10 +14,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, Message
 
-from .config import FIELDS, MONTHS_UZ, STATUS_SENT, Allowed, ReadAllowed, boss_id, is_boss_view
+from .config import (FIELDS, MONTHS_UZ, SOURCE_KIND, SOURCE_QUESTION, STATUS_SENT, Allowed, ReadAllowed,
+                     boss_id, is_boss_view)
 from .db import KassaDBError, get_db
 from .keyboards import btn, kb_field, kb_menu, kb_report
-from .logic import compute, fmt, fmt_date, net_income, parse_amount, parse_date, today_tz
+from .logic import (clean_source, compute, fmt, fmt_date, label_with_source, net_income, parse_amount,
+                    parse_date, short_branch, today_tz)
 from .render import render_report
 from .sheets import schedule_sheets_sync
 
@@ -37,6 +40,7 @@ class KassaFSM(StatesGroup):
     sana = State()     # boshqa sana matni kutilmoqda
     boshi = State()    # kun boshiga qoldiq matni kutilmoqda
     qiymat = State()   # joriy qator summasi kutilmoqda
+    manba = State()    # bank/filial nomi kutilmoqda
 
 
 def active_fields(rejim: str) -> list[tuple[str, str]]:
@@ -93,7 +97,9 @@ async def _show_confirm(message: Message, state: FSMContext) -> None:
     if data.get("boshi_qolda"):
         lines.append(f"⚠️ <i>qo'lda o'zgartirilgan (kechagi hisobot: {fmt(data.get('prev_qoldiq', 0))})</i>")
     lines.append("")
-    for key, label in active_fields(data["rejim"]):
+    manba = data.get("manba") or {}
+    for key, _ in active_fields(data["rejim"]):
+        label = html.escape(label_with_source(key, manba), quote=False)
         lines.append(f"{label}: <b>{fmt(vals.get(key, 0))}</b>")
     lines += [
         "",
@@ -258,7 +264,7 @@ async def cb_mode(call: CallbackQuery, state: FSMContext):
     await call.answer()
     await _strip_kb(call.bot, call.message.chat.id, call.message.message_id)
     await state.update_data(
-        rejim=rejim, vals={}, idx=0, boshi_qolda=False,
+        rejim=rejim, vals={}, manba={}, idx=0, boshi_qolda=False,
         prev_qoldiq=int(prev["qoldiq"]) if prev else 0,
         prev_sana=prev["sana"] if prev else None,
         saving=False,
@@ -328,14 +334,103 @@ async def _store_value(message: Message, state: FSMContext, n: int) -> None:
     data = await state.get_data()
     fields = active_fields(data["rejim"])
     idx = int(data["idx"])
+    key = fields[idx][0]
     vals = dict(data["vals"])
-    vals[fields[idx][0]] = n
-    await state.update_data(vals=vals)
+    vals[key] = n
+    manba = dict(data.get("manba") or {})
+    manba.pop(key, None)                 # summa o'zgardi — nom qayta so'raladi
+    await state.update_data(vals=vals, manba=manba)
     await _strip_kb(message.bot, message.chat.id, data.get("pmid"))
-    if idx + 1 < len(fields):
+    if n > 0 and key in SOURCE_KIND:
+        await _ask_source(message, state, idx)
+    else:
+        await _next_field(message, state, idx)
+
+
+async def _next_field(message: Message, state: FSMContext, idx: int) -> None:
+    data = await state.get_data()
+    if idx + 1 < len(active_fields(data["rejim"])):
         await _ask_field(message, state, idx + 1)
     else:
         await _show_confirm(message, state)
+
+
+async def _ask_source(message: Message, state: FSMContext, idx: int) -> None:
+    """Summadan keyin: qaysi bank / qaysi filial. Tugmadan tanlanadi yoki yoziladi."""
+    data = await state.get_data()
+    key, label = active_fields(data["rejim"])[idx]
+    opts: list[str] = []
+    try:
+        if SOURCE_KIND[key] == "bank":
+            opts = await get_db().recent_banks()
+        else:
+            opts = [short_branch(n) for n in await get_db().branch_names()]
+    except KassaDBError as e:            # ro'yxat chiqmasa ham, nomni yozib kiritsa bo'ladi
+        logger.warning("Manba ro'yxati olinmadi: %s", e)
+    hint = "Ro'yxatdan tanlang yoki nomini yozing." if opts else "Nomini yozing."
+    if SOURCE_KIND[key] == "bank":
+        hint += " Masalan: <code>A'loqabank</code>"
+    rows, row = [], []
+    for i, name in enumerate(opts):
+        row.append(btn(name, f"ks:src:{idx}:{i}"))
+        if len(row) == (2 if SOURCE_KIND[key] == "bank" else 3):
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([btn("⬅️ Orqaga", f"ks:srcback:{idx}"), btn("❌ Bekor qilish", "ks:cancel")])
+    await state.set_state(KassaFSM.manba)
+    sent = await message.answer(
+        f"{html.escape(label, quote=False)}: <b>{fmt(data['vals'][key])}</b>\n\n<b>{SOURCE_QUESTION[key]}</b>\n{hint}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+    )
+    await state.update_data(idx=idx, src_opts=opts, pmid=sent.message_id)
+
+
+async def _store_source(message: Message, state: FSMContext, name: str) -> None:
+    data = await state.get_data()
+    idx = int(data["idx"])
+    key = active_fields(data["rejim"])[idx][0]
+    manba = dict(data.get("manba") or {})
+    manba[key] = name
+    await state.update_data(manba=manba)
+    await _strip_kb(message.bot, message.chat.id, data.get("pmid"))
+    await _next_field(message, state, idx)
+
+
+@router.message(KassaFSM.manba, F.text, ~F.text.startswith("/"))
+async def msg_source(message: Message, state: FSMContext):
+    name = clean_source(message.text)
+    if name is None:
+        await message.answer("Nomini 2–40 harf bilan yozing, masalan <code>A'loqabank</code>.")
+        return
+    await _store_source(message, state, name)
+
+
+@router.callback_query(F.data.startswith("ks:src:"))
+async def cb_source(call: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    _, _, idx, i = call.data.split(":")
+    opts = data.get("src_opts") or []
+    if (await state.get_state() != KassaFSM.manba.state or int(data.get("idx", -1)) != int(idx)
+            or not 0 <= int(i) < len(opts)):
+        await call.answer("Eskirgan tugma.", show_alert=True)
+        return
+    await call.answer()
+    await _store_source(call.message, state, opts[int(i)])
+
+
+@router.callback_query(F.data.startswith("ks:srcback:"))
+async def cb_source_back(call: CallbackQuery, state: FSMContext):
+    """Nom o'rniga summaga qaytish (summa xato yozilgan bo'lsa)."""
+    data = await state.get_data()
+    idx = int(call.data.split(":")[2])
+    if await state.get_state() != KassaFSM.manba.state or int(data.get("idx", -1)) != idx:
+        await call.answer("Eskirgan tugma.", show_alert=True)
+        return
+    await call.answer()
+    await _strip_kb(call.bot, call.message.chat.id, call.message.message_id)
+    await _ask_field(call.message, state, idx)
 
 
 @router.callback_query(F.data.startswith("ks:zero:"))
@@ -392,7 +487,7 @@ async def cb_save(call: CallbackQuery, state: FSMContext):
     sana = date.fromisoformat(data["sana"])
     try:
         row = await get_db().save(sana, int(data["boshi"]), bool(data.get("boshi_qolda")),
-                                  data["vals"], call.from_user.id)
+                                  data["vals"], call.from_user.id, data.get("manba") or {})
     except KassaDBError as e:
         logger.exception("Kassa saqlashda xato")
         await state.update_data(saving=False)

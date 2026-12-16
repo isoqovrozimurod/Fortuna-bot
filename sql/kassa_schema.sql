@@ -36,6 +36,11 @@ create table if not exists public.kassa_hisobot (
     - berilgan_kredit - oziq_ovqat - boshqa_filialga - qarz_berildi >= 0)
 );
 
+-- Pul qaysi bank/filialdan kelgani yoki qaysi filialga ketgani (2026-12):
+-- {"bank": "A'loqabank", "boshqa_filialdan": "Jizzax", "boshqa_filialga": "Zomin"}
+alter table public.kassa_hisobot
+  add column if not exists manba jsonb not null default '{}'::jsonb;
+
 -- Har bir o'zgarish izi (kim, qachon, nima edi -> nima bo'ldi)
 create table if not exists public.kassa_log (
   id    bigint generated always as identity primary key,

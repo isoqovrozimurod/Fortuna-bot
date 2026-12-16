@@ -7,7 +7,7 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 from .config import BASE_DIR, LABELS
-from .logic import fmt, fmt_date
+from .logic import fmt, fmt_date, label_with_source
 
 
 _FONT_REG = [
@@ -34,6 +34,23 @@ def _font(paths: list[str], size: int):
         return ImageFont.load_default(size=size)
     except TypeError:  # eski Pillow
         return ImageFont.load_default()
+
+
+def _fit_label(text: str, max_w: int, max_h: int, size: int, min_size: int):
+    """Chap katakka sig'diradi: avval shriftni kichraytiradi, kerak bo'lsa
+    qavsdagi nomni ikkinchi qatorga o'tkazadi. (qatorlar, shrift) qaytaradi."""
+    for sz in range(size, min_size - 1, -1):
+        f = _font(_FONT_REG, sz)
+        if f.getlength(text) <= max_w:
+            return [text], f
+    if " (" in text:
+        head, tail = text.split(" (", 1)
+        lines = [head, "(" + tail]
+        for sz in range(size, 9, -1):
+            f = _font(_FONT_REG, sz)
+            if max(f.getlength(x) for x in lines) <= max_w and sz * 2.2 <= max_h:
+                return lines, f
+    return [text], _font(_FONT_REG, min_size)
 
 
 C_GREEN, C_BLUE, C_KEY = "#C6E0B4", "#BDD7EE", "#A6A6A6"
@@ -102,7 +119,13 @@ def render_report(row: dict) -> bytes:
         elif kind == "item":
             d.rectangle([x0, y, xm, y2], fill=C_ITEM, outline=line, width=S)
             d.rectangle([xm, y, x1, y2], fill="white", outline=line, width=S)
-            d.text((x0 + 6 * S, (y + y2) // 2), spec[1], font=f_r, fill="black", anchor="lm")
+            label = label_with_source(spec[2], row.get("manba"))
+            lines, f_l = _fit_label(label, cw - 12 * S, rh, 19 * S, 16 * S)
+            if len(lines) == 1:
+                d.text((x0 + 6 * S, (y + y2) // 2), lines[0], font=f_l, fill="black", anchor="lm")
+            else:
+                d.multiline_text((x0 + 6 * S, (y + y2) // 2), "\n".join(lines), font=f_l,
+                                 fill="black", anchor="lm", spacing=0)
             d.text(((xm + x1) // 2, (y + y2) // 2),
                    num(int(row.get(spec[2], 0)), dash=(spec[2] == "bank")),
                    font=f_r, fill="black", anchor="mm")

@@ -2,7 +2,7 @@
 Kassa moduli — kunlik kassa hisoboti (Fortuna Biznes, G'allaorol filiali).
 
 Oqim (faqat ruxsat etilgan ID'lar: ADMIN_ID va MY_ID):
-  /kassa   -> sana -> rejim (Asosiy / Hammasini kiritish)
+  /kassa   -> sana -> rejim (Asosiy: tushum + kredit / Hammasini kiritish)
            -> kun boshiga qoldiq (kechagi hisobotdan, tasdiqlanadi)
            -> summalar -> tasdiqlash -> bazaga saqlash -> hisobot RASMI (sizga)
            -> [Boshliqqa yuborish] tugmasi -> rasm boshliqqa ketadi

@@ -3,7 +3,7 @@ aiogram==3.17.0
 python-dotenv==1.0.1
 
 # HTTP: health-check + bosh admin web paneli; Supabase REST
-aiohttp==3.9.5
+aiohttp==3.11.18
 
 # Rejalashtirilgan ishlar
 apscheduler==3.11.3

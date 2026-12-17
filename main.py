@@ -45,7 +45,7 @@ def setup_dispatcher() -> Dispatcher:
     for observer in (dp.message, dp.callback_query):
         observer.middleware(subscription.SubscriptionMiddleware())
         observer.middleware(start.PhoneGateMiddleware())
-    for r in (commands.router, panel.router, editor.router, subscription.router, groups.router, kassa_router,
+    for r in (start.menu_router, commands.router, panel.router, editor.router, subscription.router, groups.router, kassa_router,
               reklama.router, tanlov.router, start.router, konv_router, products.router, filial.router, valyuta.router,
               vacancy.router, broadcast.router, download.router, scoring.router, personal_message.router):
         dp.include_router(r)

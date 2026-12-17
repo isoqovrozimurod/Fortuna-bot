@@ -28,6 +28,7 @@ from datetime import datetime
 
 from core import users
 from core.auth import is_head_admin
+from core.menu import MENU_KB
 
 from aiogram import Router, F, Bot
 from aiogram.filters import Command
@@ -36,7 +37,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, CallbackQuery,
     InlineKeyboardMarkup, InlineKeyboardButton,
-    ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove,
+    ReplyKeyboardMarkup, KeyboardButton,
     KeyboardButtonRequestUsers,
 )
 
@@ -310,13 +311,13 @@ async def pm_back_menu(call: CallbackQuery, state: FSMContext):
 @router.message(PersonalMsgFSM.waiting_contact, F.text == "❌ Bekor qilish")
 async def pm_contact_cancel(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer("🚫 Bekor qilindi.", reply_markup=ReplyKeyboardRemove())
+    await message.answer("🚫 Bekor qilindi.", reply_markup=MENU_KB)
 
 
 @router.message(PersonalMsgFSM.waiting_chat_pick, F.text == "❌ Bekor qilish")
 async def pm_chat_pick_cancel(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer("🚫 Bekor qilindi.", reply_markup=ReplyKeyboardRemove())
+    await message.answer("🚫 Bekor qilindi.", reply_markup=MENU_KB)
 
 
 # ── 1) Qidirish orqali tanlash ───────────────────────────────────────────
@@ -435,7 +436,7 @@ async def pm_contact_received(message: Message, state: FSMContext):
             await message.answer(
                 "❌ Bu kontaktning Telegram ID sini aniqlab bo'lmadi va "
                 "telefon raqami bazamizdan topilmadi.",
-                reply_markup=ReplyKeyboardRemove(),
+                reply_markup=MENU_KB,
             )
             return
         uid, label = match["id"], match["fullname"]
@@ -445,7 +446,7 @@ async def pm_contact_received(message: Message, state: FSMContext):
 
     await state.update_data(recipients=recipients)
     await state.set_state(None)
-    await message.answer(f"✅ Qo'shildi: {label}", reply_markup=ReplyKeyboardRemove())
+    await message.answer(f"✅ Qo'shildi: {label}", reply_markup=MENU_KB)
     await message.answer(
         f"📨 <b>Shaxsiy xabar yuborish</b>\n\nTanlangan: {len(recipients)} kishi",
         reply_markup=_menu_kb(recipients), parse_mode="HTML",
@@ -488,7 +489,7 @@ async def pm_users_shared(message: Message, state: FSMContext):
 
     if not picked_users:
         await message.answer(
-            "❌ Hech kim tanlanmadi.", reply_markup=ReplyKeyboardRemove()
+            "❌ Hech kim tanlanmadi.", reply_markup=MENU_KB
         )
         return
 
@@ -514,7 +515,7 @@ async def pm_users_shared(message: Message, state: FSMContext):
     added_label = ", ".join(added) if added else "(hech kim, allaqachon ro'yxatda)"
     await message.answer(
         f"✅ Qo'shildi: {added_label}",
-        reply_markup=ReplyKeyboardRemove(),
+        reply_markup=MENU_KB,
     )
     await message.answer(
         f"📨 <b>Shaxsiy xabar yuborish</b>\n\nTanlangan: {len(recipients)} kishi",

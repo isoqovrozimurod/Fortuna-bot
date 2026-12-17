@@ -14,9 +14,10 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup,
-                           KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove)
+                           KeyboardButton, Message, ReplyKeyboardMarkup)
 
 from core import content
+from core.menu import MENU_KB
 from core.auth import is_admin
 from core.db import DBError, db
 from core.geo import distance_km, resolve_coords
@@ -186,7 +187,7 @@ async def cb_near(call: CallbackQuery, state: FSMContext):
 @router.message(FilialFSM.location, F.location)
 async def on_location(msg: Message, state: FSMContext):
     await state.clear()
-    await msg.answer("🔍 Qidirilmoqda...", reply_markup=ReplyKeyboardRemove())
+    await msg.answer("🔍 Qidirilmoqda...", reply_markup=MENU_KB)   # bosh menyu tugmalari qaytadi
     lat, lng = msg.location.latitude, msg.location.longitude
     found = []
     for b in await content.branches():
@@ -203,5 +204,5 @@ async def on_location(msg: Message, state: FSMContext):
 @router.message(FilialFSM.location)
 async def on_location_cancel(msg: Message, state: FSMContext):
     await state.clear()
-    await msg.answer("Bekor qilindi.", reply_markup=ReplyKeyboardRemove())
+    await msg.answer("Bekor qilindi.", reply_markup=MENU_KB)
     await msg.answer("📍 <b>Filiallar</b>", reply_markup=MAIN_KB)

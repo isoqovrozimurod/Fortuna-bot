@@ -14,31 +14,57 @@ from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import (CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup,
-                           KeyboardButton, Message, ReplyKeyboardMarkup, ReplyKeyboardRemove)
+                           KeyboardButton, Message, ReplyKeyboardMarkup)
 
-from core import content, media, referral, users
+from core import content, media, menu, referral, users
 from core.auth import is_admin
 from core.db import DBError, db
 
 logger = logging.getLogger(__name__)
 router = Router()
+# Bosh menyu tugmalari: boshqa routerlardan oldin ulanadi (main.py), shunda kalkulyator yoki
+# boshqa so'rov ochiq turganda ham tugma bosilsa, matn o'sha so'rovga javob bo'lib ketmaydi.
+menu_router = Router()
+menu_router.message.filter(F.chat.type == "private")
 
-MAIN_KB = InlineKeyboardMarkup(inline_keyboard=[
-    [Btn(text="📊 Kredit turlari", callback_data="credit_types"),
-     Btn(text="📞 Bog'lanish", callback_data="contact")],
-    [Btn(text="🧮 Kredit kalkulyatori", callback_data="free_calc"),
-     Btn(text="📍 Filiallar", callback_data="branches")],
-])
+# Eski xabarlardagi inline bosh menyu tugmalari (credit_types, contact, free_calc, branches) ishlashda davom etadi.
+MAIN_KB = menu.MENU_KB
 BACK_KB = InlineKeyboardMarkup(inline_keyboard=[[Btn(text="⬅️ Ortga", callback_data="back_to_menu")]])
 
 
 async def send_promo(bot: Bot, chat_id: int) -> None:
     text = await content.promo_text()
+    kb = MAIN_KB if chat_id > 0 else None        # guruhda pastki klaviatura hammaga chiqib qolmasin
     if len(text) <= 1024 and await media.send(bot, chat_id, "promo", caption=text,
-                                              reply_markup=MAIN_KB, fallback="fortuna.jpg"):
+                                              reply_markup=kb, fallback="fortuna.jpg"):
         return
     with contextlib.suppress(Exception):
-        await bot.send_message(chat_id, text, reply_markup=MAIN_KB)
+        await bot.send_message(chat_id, text, reply_markup=kb)
+
+
+@menu_router.message(F.text == menu.CREDITS)
+async def menu_credits(msg: Message, bot: Bot, state: FSMContext):
+    from handlers import products
+    await state.clear()
+    await products.send_menu(bot, msg.chat.id)
+
+
+@menu_router.message(F.text == menu.CONTACT)
+async def menu_contact(msg: Message, bot: Bot, state: FSMContext):
+    await state.clear()
+    await send_contact(bot, msg.chat.id)
+
+
+@menu_router.message(F.text == menu.CALC)
+async def menu_calc(msg: Message, state: FSMContext):
+    from handlers import products
+    await products.start_free_calc(msg, state, msg.from_user.id)
+
+
+@menu_router.message(F.text == menu.BRANCHES)
+async def menu_branches(msg: Message, state: FSMContext):
+    from handlers import filial
+    await filial.cmd_branches(msg, state)
 
 
 @router.message(Command("start"))
@@ -138,6 +164,6 @@ async def on_contact(msg: Message, bot: Bot):
             await db.update("staff", {"phone": phone}, id=f"eq.{user.id}", **{"or": "(phone.is.null,phone.eq.)"})
         users.mark_phone(user.id)
         _last_prompt.pop(user.id, None)
-    await msg.answer("✅ <b>Raqamingiz tasdiqlandi!</b>", reply_markup=ReplyKeyboardRemove())
+    await msg.answer("✅ <b>Raqamingiz tasdiqlandi!</b>", reply_markup=MAIN_KB)
     await referral.confirm(bot, user)
     await send_promo(bot, user.id)

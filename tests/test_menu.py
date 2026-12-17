@@ -2,7 +2,7 @@
 import asyncio
 
 import pytest
-from aiogram.types import Chat, ReplyKeyboardMarkup
+from aiogram.types import Chat, ReplyKeyboardMarkup, User
 
 from core import menu
 from handlers import filial, products, start
@@ -92,4 +92,38 @@ def test_location_step_gives_menu_back(bot, dp):
         await st.set_state(filial.FilialFSM.location)
         await dp.feed_update(bot, update(message=message(ADMIN, text="❌ Bekor qilish")))
         assert sent(bot)[0].reply_markup is menu.MENU_KB
+    asyncio.run(run())
+
+
+# ── Shaxsiy xabar: ismdagi < > & belgilari xabarni buzmasin ──────────────
+BAD = "Ali <Boss> & Co"
+
+
+def _added_text(bot):
+    return next(t for t in bot.texts() if t.startswith("✅ Qo'shildi"))
+
+
+def test_pm_names_are_escaped(bot):
+    from aiogram.types import Contact, MessageOriginUser, SharedUser, UsersShared
+    from datetime import datetime, timezone
+    from handlers import personal_message as pm
+
+    async def run():
+        d = dispatcher()
+        st = state_of(d, bot, ADMIN)
+        await pm.pm_contact_received(message(ADMIN, contact=Contact(
+            phone_number="998900000000", first_name="Ali <Boss>", last_name="& Co", user_id=77)).as_(bot), st)
+        assert _added_text(bot) == "✅ Qo'shildi: Ali &lt;Boss&gt; &amp; Co"
+
+        bot.calls.clear()
+        origin = MessageOriginUser(date=datetime.now(timezone.utc),
+                                   sender_user=User(id=78, is_bot=False, first_name=BAD))
+        await pm.pm_forward_received(message(ADMIN, text="x", forward_origin=origin).as_(bot), st)
+        assert "Ali &lt;Boss&gt; &amp; Co" in _added_text(bot)
+
+        bot.calls.clear()
+        shared = UsersShared(request_id=1, users=[SharedUser(user_id=79, first_name=BAD)])
+        await pm.pm_users_shared(message(ADMIN, users_shared=shared).as_(bot), st)
+        assert _added_text(bot) == "✅ Qo'shildi: Ali &lt;Boss&gt; &amp; Co"
+        assert [r["label"] for r in (await st.get_data())["recipients"]] == ["Ali <Boss> & Co"] * 3
     asyncio.run(run())

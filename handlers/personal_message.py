@@ -20,6 +20,7 @@ FAQAT bosh admin (ADMIN_ID) uchun ishlaydi.
 from __future__ import annotations
 
 import re
+import html
 import asyncio
 import logging
 import secrets
@@ -446,7 +447,7 @@ async def pm_contact_received(message: Message, state: FSMContext):
 
     await state.update_data(recipients=recipients)
     await state.set_state(None)
-    await message.answer(f"✅ Qo'shildi: {label}", reply_markup=MENU_KB)
+    await message.answer(f"✅ Qo'shildi: {html.escape(label)}", reply_markup=MENU_KB)
     await message.answer(
         f"📨 <b>Shaxsiy xabar yuborish</b>\n\nTanlangan: {len(recipients)} kishi",
         reply_markup=_menu_kb(recipients), parse_mode="HTML",
@@ -514,7 +515,7 @@ async def pm_users_shared(message: Message, state: FSMContext):
     await state.set_state(None)
     added_label = ", ".join(added) if added else "(hech kim, allaqachon ro'yxatda)"
     await message.answer(
-        f"✅ Qo'shildi: {added_label}",
+        f"✅ Qo'shildi: {html.escape(added_label)}",
         reply_markup=MENU_KB,
     )
     await message.answer(
@@ -643,7 +644,7 @@ async def pm_forward_received(message: Message, state: FSMContext):
     await state.update_data(recipients=recipients)
     await state.set_state(None)
     await message.answer(
-        f"✅ Qo'shildi: {label}\n\n📨 Tanlangan: {len(recipients)} kishi",
+        f"✅ Qo'shildi: {html.escape(label)}\n\n📨 Tanlangan: {len(recipients)} kishi",
         reply_markup=_menu_kb(recipients), parse_mode="HTML",
     )
 

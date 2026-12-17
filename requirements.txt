@@ -8,7 +8,7 @@ aiohttp==3.9.5
 # Rejalashtirilgan ishlar
 apscheduler==3.11.3
 
-# Upstash Redis (polling va umumiy ishlar qulfi)
+# #eski — Upstash Redis: qulf endi Supabase bot_locks jadvalida (core/locks.py)
 upstash-redis==1.0.0
 
 # Google Sheets — faqat kassa sinxroni va bir martalik ko'chirish skripti uchun

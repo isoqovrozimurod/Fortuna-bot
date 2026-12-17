@@ -57,7 +57,7 @@ class Settings:
     supabase_url: str = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL", "")
     supabase_key: str = os.getenv("SUPABASE_SERVICE_KEY", "")
 
-    # ── Upstash Redis (bitta instansiya qulfi) ───────────────────────────
+    # ── #eski: Upstash Redis — ishlatilmaydi, qulf Supabase bot_locks jadvalida ──
     redis_url: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
     redis_token: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
 

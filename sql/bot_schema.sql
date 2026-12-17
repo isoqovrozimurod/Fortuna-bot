@@ -613,3 +613,36 @@ language sql stable security definer set search_path = '' as $$
 $$;
 revoke execute on function public.backup_info() from public, anon, authenticated;
 grant execute on function public.backup_info() to service_role;
+
+-- ── Qulflar: bitta token — bitta polling; umumiy ishlar — bitta servisda (2026-12, Upstash o'rniga) ──
+create table if not exists public.bot_locks (
+  key        text primary key,
+  owner      text not null,
+  expires_at timestamptz not null
+);
+alter table public.bot_locks enable row level security;
+
+-- Bo'sh yoki muddati o'tgan bo'lsa olinadi, o'ziniki bo'lsa muddati uzayadi
+create or replace function public.lock_take(p_key text, p_owner text, p_ttl int) returns boolean
+language plpgsql security definer set search_path = '' as $$
+declare v_owner text;
+begin
+  insert into public.bot_locks as l (key, owner, expires_at)
+  values (p_key, p_owner, pg_catalog.now() + pg_catalog.make_interval(secs => p_ttl))
+  on conflict (key) do update set owner = excluded.owner, expires_at = excluded.expires_at
+    where l.owner = excluded.owner or l.expires_at < pg_catalog.now()
+  returning l.owner into v_owner;
+  return v_owner is not null;
+end $$;
+
+-- Faqat egasi bo'shata oladi
+create or replace function public.lock_release(p_key text, p_owner text) returns boolean
+language sql security definer set search_path = '' as $$
+  with d as (delete from public.bot_locks where key = p_key and owner = p_owner returning 1)
+  select exists (select 1 from d)
+$$;
+
+revoke execute on function public.lock_take(text, text, int) from public, anon, authenticated;
+revoke execute on function public.lock_release(text, text) from public, anon, authenticated;
+grant execute on function public.lock_take(text, text, int) to service_role;
+grant execute on function public.lock_release(text, text) to service_role;

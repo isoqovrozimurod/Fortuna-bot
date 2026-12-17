@@ -1,4 +1,8 @@
-"""Upstash Redis qulflari: bitta token — bitta polling; umumiy ishlar — bitta servisda."""
+"""Qulflar: bitta token — bitta polling; umumiy ishlar — bitta servisda.
+
+Qulf Supabase'dagi bot_locks jadvalida (lock_take / lock_release funksiyalari).
+Upstash Redis 2026-12 da doimiy "rate-limited" bo'lib qoldi — uning kodi #eski deb qoldirilgan.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -8,10 +12,28 @@ import time
 from typing import Callable
 
 from .config import settings
+from .db import db
 
 logger = logging.getLogger(__name__)
 
-# Qulfni faqat egasi yangilaydi; Redis uzilib qulf muddati tugagan bo'lsa qayta oladi.
+class SupabaseLocks:
+    """Qulf ombori: take — bo'sh, muddati o'tgan yoki o'ziniki bo'lsa oladi/uzaytiradi."""
+
+    async def take(self, key: str, owner: str, ttl: int) -> bool:
+        return bool(await db.rpc("lock_take", {"p_key": key, "p_owner": owner, "p_ttl": int(ttl)}))
+
+    async def release(self, key: str, owner: str) -> None:
+        await db.rpc("lock_release", {"p_key": key, "p_owner": owner})
+
+
+def build_lock_store():
+    if not db.enabled:
+        logger.warning("Supabase sozlanmagan — qulflarsiz ishlaydi")
+        return None
+    return SupabaseLocks()
+
+
+# #eski — Upstash Redis (endi ishlatilmaydi). Qulfni faqat egasi yangilaydi; muddati tugagan bo'lsa qayta oladi.
 _REFRESH = """
 local cur = redis.call("GET", KEYS[1])
 if cur == ARGV[1] then return redis.call("EXPIRE", KEYS[1], ARGV[2]) end
@@ -24,7 +46,18 @@ return 0
 """
 
 
-def build_redis():
+class RedisLocks:  # #eski
+    def __init__(self, redis):
+        self.redis = redis
+
+    async def take(self, key: str, owner: str, ttl: int) -> bool:
+        return bool(await self.redis.eval(_REFRESH, keys=[key], args=[owner, str(ttl)]))
+
+    async def release(self, key: str, owner: str) -> None:
+        await self.redis.eval(_RELEASE, keys=[key], args=[owner])
+
+
+def build_redis():  # #eski
     if not settings.redis_url or not settings.redis_token:
         logger.warning("Upstash Redis sozlanmagan — qulflarsiz ishlaydi")
         return None
@@ -37,19 +70,19 @@ def build_redis():
 
 
 class Lock:
-    def __init__(self, redis, key: str, value: str, ttl: int):
-        self.redis, self.key, self.value, self.ttl = redis, key, value, ttl
+    def __init__(self, store, key: str, value: str, ttl: int):
+        self.store, self.key, self.value, self.ttl = store, key, value, ttl
         self.task: asyncio.Task | None = None
         self.watcher: asyncio.Task | None = None
         self.held = False
 
     async def acquire(self) -> bool | None:
-        """True — olindi, False — band, None — Redis xatosi (qulfsiz davom etamiz)."""
+        """True — olindi, False — band, None — baza xatosi (qulfsiz davom etamiz)."""
         try:
-            self.held = bool(await self.redis.set(self.key, self.value, ex=self.ttl, nx=True))
+            self.held = await self.store.take(self.key, self.value, self.ttl)
             return self.held
         except Exception as e:  # noqa: BLE001
-            logger.error("Redis qulf xatosi (%s): %s", self.key, e)
+            logger.error("Qulf xatosi (%s): %s", self.key, e)
             return None
 
     def keep(self, on_lost: Callable[[], None] | None = None) -> None:
@@ -60,7 +93,7 @@ class Lock:
         while True:
             await asyncio.sleep(delay)
             try:
-                if not await self.redis.eval(_REFRESH, keys=[self.key], args=[self.value, str(self.ttl)]):
+                if not await self.store.take(self.key, self.value, self.ttl):
                     logger.critical("Qulf boshqa servisga o'tdi: %s", self.key)
                     break
                 delay, last_ok = interval, time.monotonic()
@@ -85,6 +118,6 @@ class Lock:
                     await task
         if self.held:
             try:
-                await self.redis.eval(_RELEASE, keys=[self.key], args=[self.value])
+                await self.store.release(self.key, self.value)
             except Exception as e:  # noqa: BLE001
                 logger.warning("Qulf bo'shatilmadi (%s): %s", self.key, e)

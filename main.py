@@ -2,9 +2,9 @@
   @gallaorol_fbbot (render.com) va @fortunakredit_bot (koyeb.com) — farqi faqat BOT_TOKEN.
 
   • keep_alive.py  — health-check + bosh admin web paneli (/panel)
-  • Redis qulfi    — bitta bot tokeni bilan faqat bitta polling (TelegramConflict bo'lmaydi)
+  • Qulf (Supabase bot_locks) — bitta bot tokeni bilan faqat bitta polling (TelegramConflict bo'lmaydi)
   • Umumiy ishlar  — reklama nazorati, kunlik hisobot: ikkala botdan faqat bittasida
-                     (SHARED_JOBS=1/0 yoki global Redis qulfi)
+                     (SHARED_JOBS=1/0 yoki umumiy qulf)
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from core import runtime
 from core.config import TZ, settings
 from core.db import db
-from core.locks import Lock, build_redis
+from core.locks import Lock, build_lock_store
 from keep_alive import keep_alive
 
 logging.basicConfig(level=logging.INFO, stream=sys.stdout,
@@ -69,16 +69,16 @@ def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
     return sch
 
 
-async def run_shared_jobs(redis, bot: Bot, sch: AsyncIOScheduler, tag: str) -> Lock | None:
-    """SHARED_JOBS=1 — doim; 0 — hech qachon; bo'sh — global Redis qulfi bo'yicha."""
+async def run_shared_jobs(store, bot: Bot, sch: AsyncIOScheduler, tag: str) -> Lock | None:
+    """SHARED_JOBS=1 — doim; 0 — hech qachon; bo'sh — umumiy qulf bo'yicha."""
     if settings.shared_jobs == "1":
         sch.start()
         logger.info("Umumiy ishlar shu servisda (SHARED_JOBS=1)")
         return None
-    if settings.shared_jobs == "0" or redis is None:
+    if settings.shared_jobs == "0" or store is None:
         logger.info("Umumiy ishlar bu servisda bajarilmaydi")
         return None
-    lock = Lock(redis, "fortuna:scheduler:lock", tag, ttl=120)
+    lock = Lock(store, "fortuna:scheduler:lock", tag, ttl=120)
 
     async def watch() -> None:
         # Boshqa servis to'xtab qolsa, umumiy ishlarni shu servis o'z zimmasiga oladi
@@ -108,7 +108,7 @@ async def main() -> None:
             await bot.send_message(settings.admin_id, text)
 
     http = keep_alive(tell_admin)
-    redis, locks, schedulers, code = build_redis(), [], [], 0
+    store, locks, schedulers, code = build_lock_store(), [], [], 0
     tag = f"{settings.instance_id}:{uuid.uuid4().hex}"
     try:
         me = await bot.get_me()
@@ -118,13 +118,13 @@ async def main() -> None:
             await bot.delete_webhook(drop_pending_updates=False)
 
         # Bitta token — bitta polling (Render/Koyeb yangi deploy paytida ikki nusxa ishlab qolmasin)
-        if redis is not None:
-            polling = Lock(redis, f"fortuna:polling:lock:{settings.bot_token[:10]}", tag, ttl=90)
+        if store is not None:
+            polling = Lock(store, f"fortuna:polling:lock:{settings.bot_token[:10]}", tag, ttl=90)
             delay = 15
             while (got := await polling.acquire()) is False:
                 logger.warning("Polling qulfi band, %s s dan keyin qayta urinamiz", delay)
                 await asyncio.sleep(delay)
-                delay = min(delay + 5, 60)
+                delay = min(delay + 5, 30)
             if got:
                 polling.keep()
                 locks.append(polling)
@@ -138,7 +138,7 @@ async def main() -> None:
         own.start()
         schedulers.append(own)
         shared = build_scheduler(bot, shared=True)
-        if (lock := await run_shared_jobs(redis, bot, shared, tag)) is not None:
+        if (lock := await run_shared_jobs(store, bot, shared, tag)) is not None:
             locks.append(lock)
         schedulers.append(shared)
 

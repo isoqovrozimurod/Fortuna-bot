@@ -249,3 +249,121 @@ def test_archived_month_grid(monkeypatch):
         assert len(dec["days"]) == 31
         assert [r["days"] for r in dec["rows"]] == [{"2026-12-02": 4, "2026-12-31": 3}, {"2026-12-12": 2}]
     asyncio.run(go())
+
+
+# ── O'chirilgan screenshotlar ─────────────────────────────────────────────
+class Store:
+    """ad_events va ad_counts uchun soxta PostgREST."""
+    def __init__(self, ids, count, uid=2, dup=()):
+        self.events = [{"message_id": i, "staff_id": uid, "duplicate": i in dup} for i in ids]
+        self.count, self.uid = count, uid
+
+    async def select_all(self, table, **f):
+        return [e for e in self.events if not (f.get("duplicate") == "eq.false" and e["duplicate"])]
+
+    async def select(self, table, **f):
+        if table == "staff":
+            return [{"birthday": None}]
+        if table == "ad_events":
+            top = int(f["message_id"].split(".")[1])
+            return sorted((e for e in self.events if e["message_id"] < top), key=lambda e: -e["message_id"])[:1]
+        return [{"count": self.count}]
+
+    async def request(self, method, path, params=None, body=None, prefer=None):
+        assert method == "DELETE" and path == "ad_events"
+        mid = int(params["message_id"].split(".")[1])
+        row = [e for e in self.events if e["message_id"] == mid]
+        self.events = [e for e in self.events if e["message_id"] != mid]
+        return row
+
+    async def update(self, table, values, returning=False, **f):
+        assert table == "ad_counts" and f["count"] == f"eq.{self.count}"
+        self.count = values["count"]
+        return [values]
+
+
+class GroupBot:
+    id = 77
+
+    def __init__(self, deleted=(), status="administrator", other="Bad Request: message can't be edited"):
+        self.deleted, self.status, self.other, self.edits, self.removed = set(deleted), status, other, [], []
+
+    async def get_chat_member(self, chat_id, user_id):
+        return NS(status=self.status)
+
+    async def edit_message_reply_markup(self, chat_id, message_id):
+        gone = message_id in self.deleted
+        raise reklama.TelegramBadRequest(method=None, message="Bad Request: message to edit not found" if gone else self.other)
+
+    async def edit_message_text(self, text, chat_id, message_id, **_):
+        self.edits.append((message_id, text))
+
+    async def delete_message(self, chat_id, message_id):
+        self.removed.append(message_id)
+
+
+@pytest.fixture
+def store(ads, monkeypatch):
+    monkeypatch.setattr(reklama, "_last_reply", {})
+
+    def make(*a, **k):
+        st = Store(*a, **k)
+        for name in ("select", "select_all", "request", "update"):
+            monkeypatch.setattr(reklama.db, name, getattr(st, name))
+        return st
+    return make
+
+
+def test_deleted_photo_subtracted_and_reply_fixed(store):
+    """23.12.2026: 7 ta rasmli albomdan bittasi o'chirilgan, bot esa 7/2 deb turgan."""
+    st, bot = store(range(3010, 3017), 7), GroupBot(deleted=[3013])
+    reklama._last_reply[2] = (3020, 7, "Sevinch")
+    asyncio.run(reklama.recheck(bot, 2))
+    asyncio.run(reklama.recheck(bot, 2))                     # takror tekshiruv yana ayirmaydi
+    assert st.count == 6 and len(bot.edits) == 1
+    assert bot.edits[0][0] == 3020 and "6/2" in bot.edits[0][1] and "6-screenshot" in bot.edits[0][1]
+
+
+def test_all_photos_deleted_removes_reply(store):
+    st, bot = store([10, 11], 2), GroupBot(deleted=[10, 11])
+    reklama._last_reply[2] = (12, 2, "Aziz")
+    asyncio.run(reklama.recheck(bot, 2))
+    assert st.count == 0 and bot.removed == [12] and not reklama._last_reply
+
+
+def test_deleted_duplicate_not_subtracted(store):
+    st = store([10, 11, 12], 2, dup=[12])
+    asyncio.run(reklama.recheck(GroupBot(deleted=[12]), 2))
+    assert st.count == 2
+
+
+@pytest.mark.parametrize("kw", [{"status": "member"}, {"other": "Bad Request: chat not found"}])
+def test_count_kept_when_unsure(store, kw):
+    st = store([10, 11], 2)
+    asyncio.run(reklama.recheck(GroupBot(deleted=[10] if "status" in kw else [], **kw), 2))
+    assert st.count == 2 and len(st.events) == 2
+
+
+@pytest.mark.parametrize("count,live,removed,expected", [
+    (7, 6, 1, 6), (6, 6, 1, 6),      # ikkinchisi: admin panelda oldinroq 6 qilib qo'ygan
+    (9, 6, 1, 8), (3, 6, 1, 3), (1, 0, 1, 0), (0, 0, 2, 0)])
+def test_fixed_count_respects_manual_edit(count, live, removed, expected):
+    assert reklama.fixed_count(count, live, removed) == expected
+
+
+def test_fix_command_edits_old_reply(store):
+    """Bot qayta ishga tushgan (_last_reply bo'sh), son panelda tuzatilgan — xabar buyruq bilan to'g'rilanadi."""
+    st, bot, gone = store(range(3010, 3017), 6), GroupBot(deleted=[3013]), []
+
+    async def delete():
+        gone.append(1)
+    at = datetime(2026, 12, 14, 6, 36, tzinfo=reklama.TZ)
+
+    def msg(bot_id):
+        return NS(chat=NS(id=GROUP), delete=delete, reply_to_message=NS(
+            message_id=3020, date=at, from_user=NS(id=bot_id, is_bot=True), text="✅ Sevinch\n🟩 7/2\n🏆 7-screenshot"))
+    asyncio.run(reklama.cmd_fix(msg(78), bot))               # ikkinchi botning xabari — tegilmaydi
+    assert not bot.edits
+    asyncio.run(reklama.cmd_fix(msg(77), bot))
+    assert st.count == 6 and gone and bot.edits[0][0] == 3020
+    assert "<b>Sevinch</b>" in bot.edits[0][1] and "6/2" in bot.edits[0][1]

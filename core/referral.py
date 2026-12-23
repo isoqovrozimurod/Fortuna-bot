@@ -116,7 +116,11 @@ async def confirm(bot: Bot, user: User) -> None:
         per_ref = await admin_bonus()
         with contextlib.suppress(DBError):
             await db.update("referrals", {"reward": per_ref}, invited_id=f"eq.{user.id}")
-    left, count, step = await remaining(inviter), await invited_count(inviter), await step_bonus()
+    try:
+        left, count, step = await remaining(inviter), await invited_count(inviter), await step_bonus()
+    except DBError as e:            # taklif allaqachon hisoblangan, faqat xabar yuborilmaydi
+        logger.error("Taklif xabari tayyorlanmadi (%s): %s", inviter, e)
+        return
     extra = (f"\n🏆 Siz <b>{count}</b> ta odam taklif qildingiz — yana <b>+{step}</b> bonus!"
              if step and count and count % STEP == 0 else "")
     with contextlib.suppress(Exception):

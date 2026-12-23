@@ -25,7 +25,7 @@ from aiogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton
 
 from core.auth import IsAdmin, IsHeadAdmin, staff_ids
 from core.config import TZ, settings
-from core.db import DBError, db
+from core.db import DBError, db, kv_set
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -119,6 +119,11 @@ def bar(count: int, goal: int, width: int = 10) -> str:
     return ("🟩" if ratio >= 1 else "🟨" if ratio >= 0.5 else "🟥") * fill + "⬜" * (width - fill)
 
 
+def clip(text: str, limit: int = 4000) -> str:
+    """Bitta xabarga sig'diradi: qator o'rtasidan kesilsa HTML teg ochiq qolib, Telegram xabarni rad etardi."""
+    return text if len(text) <= limit else text[:max(text.rfind("\n", 0, limit), 0)] + "\n…"
+
+
 async def send_long(bot: Bot, chat_id: int, text: str) -> None:
     while text:
         cut = len(text) if len(text) <= 3800 else (text.rfind("\n", 0, 3800) if text.rfind("\n", 0, 3800) > 0 else 3800)
@@ -153,6 +158,9 @@ async def on_leave(event: ChatMemberUpdated):
 # ── Screenshot hisoblash ──────────────────────────────────────────────────
 _last_reply: dict[int, tuple[int, int, str]] = {}      # xodim -> (xabar ID, yozilgan son, ism)
 _recheck_tasks: dict[int, asyncio.Task] = {}
+_drops: set[asyncio.Task] = set()                      # tugashi shart bo'lgan ayirishlar
+LINKED = "ad_link:"                                    # bot_kv: havolasi uchun botning o'zi o'chirgan screenshotlar
+FLOOD_WAIT = 60                                        # Telegram cheklovi shundan qisqa bo'lsa — kutiladi (soniya)
 _pending: dict[int, tuple[asyncio.Task, Message]] = {}      # xodim -> (kutayotgan javob, oxirgi rasm)
 _reply_locks: dict[int, asyncio.Lock] = {}
 REPLY_AFTER = 2.5                                      # albom rasmlari yig'ilguncha kutish (soniya)
@@ -193,11 +201,31 @@ async def is_deleted(bot: Bot, chat_id: int, message_id: int) -> bool:
     """Birovning xabarini tahrirlab bo'lmaydi: u joyida bo'lsa "can't be edited", o'chirilgan bo'lsa
     "message to edit not found" xatosi keladi. Guruhda hech narsa o'zgarmaydi.
     Boshqa har qanday xato "o'chirilgan" deb hisoblanmaydi — xodimning soni bekorga kamaymasin."""
-    try:
-        await bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id)
-    except TelegramBadRequest as e:
-        return "message to edit not found" in str(e).lower()
+    for last in (False, True):
+        try:
+            await bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id)
+        except TelegramBadRequest as e:
+            return "message to edit not found" in str(e).lower()
+        except TelegramRetryAfter as e:
+            if last or e.retry_after > FLOOD_WAIT:
+                raise
+            await asyncio.sleep(e.retry_after + 1)
+            continue
+        break
     return False
+
+
+async def keep_linked(message_id: int) -> None:
+    """Izohida havola bor screenshotni bot o'zi o'chiradi: u sanalgan, recheck "xodim o'chirgan" deb ayirmasin.
+    Belgi bazada — ikkinchi bot ham ko'radi."""
+    try:
+        await kv_set(f"{LINKED}{message_id}", now().date().isoformat())
+    except DBError as e:
+        logger.error("Havolali screenshot belgilanmadi (%s): %s", message_id, e)
+
+
+async def linked_ids() -> set[str]:
+    return {r["key"].removeprefix(LINKED) for r in await db.select_all("bot_kv", select="key", order="key", key=f"like.{LINKED}*")}
 
 
 def fixed_count(count: int, live: int, removed: int) -> int:
@@ -216,18 +244,16 @@ async def recheck(bot: Bot, staff_id: int | None = None, day: date | None = None
         who = {"staff_id": f"eq.{staff_id}"} if staff_id else {}
         events = await db.select_all("ad_events", select="message_id,staff_id,duplicate", order="message_id",
                                      chat_id=f"eq.{settings.group_id}", day=f"eq.{day}", **who)
-        gone: dict[int, int] = {}
+        linked = await linked_ids() if events else set()
         for e in events:
-            if not await is_deleted(bot, settings.group_id, e["message_id"]):
+            if str(e["message_id"]) in linked or not await is_deleted(bot, settings.group_id, e["message_id"]):
                 continue
-            # Ikki bot bir vaqtda tekshirsa ham qatorni faqat bittasi o'chira oladi
-            row = await db.request("DELETE", "ad_events", {"chat_id": f"eq.{settings.group_id}",
-                                                           "message_id": f"eq.{e['message_id']}"},
-                                   prefer="return=representation")
-            if row and not row[0]["duplicate"]:
-                gone[e["staff_id"]] = gone.get(e["staff_id"], 0) + 1
-        for uid, removed in gone.items():
-            await subtract(uid, day, removed)
+            # Yangi rasm kelib tekshiruv bekor qilinsa ham bu qadam oxirigacha boradi:
+            # aks holda qator o'chib, son kamaymay qolardi
+            task = asyncio.create_task(drop(e["message_id"], day))
+            _drops.add(task)
+            task.add_done_callback(_drops.discard)
+            await asyncio.shield(task)
         if day == now().date():
             for uid in ([staff_id] if staff_id else list(_last_reply)):
                 await fix_reply(bot, uid, day)
@@ -235,6 +261,15 @@ async def recheck(bot: Bot, staff_id: int | None = None, day: date | None = None
         logger.warning("Screenshot tekshiruvi to'xtadi (flood): %s", e)
     except Exception as e:  # noqa: BLE001 — tekshiruv xatosi hisobotni to'xtatmasin
         logger.error("Screenshot tekshiruvida xato: %s", e)
+
+
+async def drop(message_id: int, day: date) -> None:
+    """O'chirilgan rasmni ro'yxatdan oladi va darhol sondan ayiradi.
+    Ikki bot bir vaqtda tekshirsa ham qatorni faqat bittasi o'chira oladi."""
+    row = await db.request("DELETE", "ad_events", {"chat_id": f"eq.{settings.group_id}", "message_id": f"eq.{message_id}"},
+                           prefer="return=representation")
+    if row and not row[0]["duplicate"]:
+        await subtract(row[0]["staff_id"], day, 1)
 
 
 async def subtract(uid: int, day: date, removed: int) -> None:
@@ -304,7 +339,7 @@ async def on_screenshot(msg: Message, bot: Bot):
     schedule_recheck(bot, u.id, msg.date.astimezone(TZ).date())
     if count == -1:
         with contextlib.suppress(Exception):
-            await msg.reply("⚠️ <b>Bu rasmni bugun allaqachon yuborgansiz!</b>\nYangi reklama screenshotini yuboring.")
+            await reply_to(msg, "⚠️ <b>Bu rasmni bugun allaqachon yuborgansiz!</b>\nYangi reklama screenshotini yuboring.")
         return
     schedule_reply(bot, msg, count)
 
@@ -327,6 +362,16 @@ def schedule_reply(bot: Bot, msg: Message, count: int) -> None:
     _pending[uid] = (asyncio.create_task(run()), msg)
 
 
+async def reply_to(msg: Message, text: str) -> Message:
+    """Rasmga javob; rasm o'chirilgan bo'lsa (izohida havola bor edi) — guruhga oddiy xabar."""
+    try:
+        return await msg.reply(text, disable_web_page_preview=True)
+    except TelegramBadRequest as e:
+        if "repl" not in str(e).lower():
+            raise
+        return await msg.answer(text, disable_web_page_preview=True)
+
+
 async def send_reply(bot: Bot, msg: Message, count: int) -> None:
     """Bazadagi yakuniy sonni yozadi va shu xodimga berilgan oldingi javobni o'chiradi."""
     u = msg.from_user
@@ -336,13 +381,13 @@ async def send_reply(bot: Bot, msg: Message, count: int) -> None:
                                    day=f"eq.{msg.date.astimezone(TZ).date()}")
             count = rows[0]["count"] if rows else count
         if not has_plan(u.id):
-            await msg.reply(f"📸 <b>{html.escape(u.full_name)}</b>\n✅ Qabul qilindi. Bugun: <b>{count}</b> ta")
+            await reply_to(msg, f"📸 <b>{html.escape(u.full_name)}</b>\n✅ Qabul qilindi. Bugun: <b>{count}</b> ta")
             return
         text = await progress_text(u.id, u.full_name, count)
         if old := _last_reply.pop(u.id, None):
             with contextlib.suppress(Exception):
                 await bot.delete_message(msg.chat.id, old[0])
-        sent = await msg.reply(text, disable_web_page_preview=True)
+        sent = await reply_to(msg, text)
         _last_reply[u.id] = (sent.message_id, count, u.full_name)
 
 
@@ -519,10 +564,10 @@ async def cb_stat(call: CallbackQuery):
         d_to = now().date()
         text = (await rating_text(d_to - timedelta(days=29), d_to) if call.data == "stat_rating"
                 else await period_text(call.data))
-        await call.message.edit_text(text[:4000], reply_markup=STAT_KB)
+        await call.message.edit_text(clip(text), reply_markup=STAT_KB)
     except Exception as e:  # noqa: BLE001
         with contextlib.suppress(Exception):
-            await call.message.edit_text(f"❌ Xato: {e}", reply_markup=STAT_KB)
+            await call.message.edit_text(f"❌ Xato: {html.escape(str(e))[:300]}", reply_markup=STAT_KB)
 
 
 def row_line(r: dict) -> str:
@@ -699,6 +744,23 @@ async def cmd_check(msg: Message, bot: Bot):
         await msg.delete()
 
 
+async def owner_of(bot: Bot, chat_id: int, message_id: int, day: date, name: str) -> int | None:
+    """Bot javobi qaysi xodimga yozilgan. Javob rasmdan biroz keyin chiqadi, shuning uchun oraga boshqa
+    xodimning rasmi tushishi mumkin: bir nechta nomzod bo'lsa, xabardagi ism bo'yicha tanlanadi."""
+    if uid := next((u for u, v in _last_reply.items() if v[0] == message_id), None):
+        return uid
+    prev = await db.select("ad_events", select="staff_id", order="message_id.desc", limit=20,
+                           chat_id=f"eq.{chat_id}", message_id=f"lt.{message_id}", day=f"eq.{day}")
+    ids = list(dict.fromkeys(p["staff_id"] for p in prev))
+    if len(ids) < 2:
+        return ids[0] if ids else None
+    for uid in ids:
+        with contextlib.suppress(TelegramBadRequest):
+            if (await bot.get_chat_member(chat_id, uid)).user.full_name.strip() == name.strip():
+                return uid
+    return None
+
+
 @router.message(Command("reklama_tuzat"), F.func(in_group), IsHeadAdmin())
 async def cmd_fix(msg: Message, bot: Bot):
     """Bot javobiga reply qilib yuboriladi: rasmlar qayta tekshiriladi va o'sha xabardagi son to'g'rilanadi."""
@@ -708,13 +770,10 @@ async def cmd_fix(msg: Message, bot: Bot):
     if old.from_user.id != bot.id:          # guruhda ikki bot bor — har biri faqat o'z xabarini tahrirlaydi
         return
     day = old.date.astimezone(TZ).date()
-    # Javob rasmdan keyin yoziladi: xabardan oldingi eng yaqin rasm — shu xodimniki
-    prev = await db.select("ad_events", select="staff_id", order="message_id.desc", limit=1,
-                           chat_id=f"eq.{msg.chat.id}", message_id=f"lt.{old.message_id}", day=f"eq.{day}")
     first = (old.text or "").split("\n")[0].split(" ", 1)
-    if not prev or len(first) < 2:
+    uid = await owner_of(bot, msg.chat.id, old.message_id, day, first[1]) if len(first) == 2 else None
+    if not uid:
         return await msg.reply("❌ Bu xabar qaysi rasmga tegishli ekani topilmadi.")
-    uid = prev[0]["staff_id"]
     await recheck(bot, uid, day)
     rows = await db.select("ad_counts", select="count", staff_id=f"eq.{uid}", day=f"eq.{day}")
     count = rows[0]["count"] if rows else 0

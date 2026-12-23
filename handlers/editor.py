@@ -315,7 +315,9 @@ async def parse_value(f: Fld, msg: Message):
     if f.kind in ("int", "float", "money"):
         v = {"int": parse_int, "float": parse_float, "money": parse_money}[f.kind](msg.text)
         return ({f.name: v}, "") if v is not None else (None, "❗ Raqam kiriting.")
-    value = slug(msg.text) if f.name == "media_key" else msg.html_text.strip()
+    # Filial maydonlari oddiy matn: ko'rsatishda ekranlanadi (aks holda havoladagi & buzilib ketadi)
+    value = (slug(msg.text) if f.name == "media_key" else
+             msg.text.strip() if f in BRANCH.fields else msg.html_text.strip())
     out = {f.name: value}
     if f.name == "map_url":                     # havoladan koordinata ham olamiz
         coords = await resolve_coords(msg.text)

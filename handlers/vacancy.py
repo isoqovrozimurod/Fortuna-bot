@@ -5,6 +5,7 @@ Endi `vacancies` jadvalida; rasm media ombori kanalida saqlanadi (ikkala bot ham
 """
 from __future__ import annotations
 
+import html
 import contextlib
 import logging
 
@@ -126,7 +127,7 @@ async def on_photo(msg: Message, bot: Bot, state: FSMContext):
     try:
         row = await media.store(bot, msg, "vakansiya")
     except Exception as e:  # noqa: BLE001
-        return await msg.answer(f"❗ Rasm saqlanmadi: {e}\nRasmsiz davom etish uchun «⏭» ni bosing.")
+        return await msg.answer(f"❗ Rasm saqlanmadi: {html.escape(str(e))}\nRasmsiz davom etish uchun «⏭» ni bosing.")
     await state.update_data(media_id=row["id"] if row else None)
     await ask_text(msg, state)
 

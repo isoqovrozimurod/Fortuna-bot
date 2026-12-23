@@ -190,7 +190,7 @@ TABLES: dict[str, dict] = {
                           C("map_url", "Xarita havolasi"), C("lat", "Lat", "float"), C("lng", "Lng", "float"),
                           C("sort", "Tartib", "int"), C("active", "Faol", "bool")]},
     "tg_groups": {"label": "👥 Guruhlar", "pk": ["chat_id", "bot"], "order": "title.asc", "add": False, "del": True,
-                  "search": ["title"],
+                  "search": ["title"], "after": "groups",
                   "cols": [C("title", "Guruh", "ro"), C("chat_id", "Chat ID", "ro"), C("bot", "Bot", "ro"),
                            C("status", "Holati", "ro"),
                            C("link_mode", "Havola", "sel:jim_ochirish,ogohlantirib_ochirish,ruxsat"),
@@ -287,6 +287,9 @@ async def _after(t: dict) -> None:
         content.invalidate()
     elif what == "staff":
         await staff_ids(force=True)
+    elif what == "groups":
+        from handlers import groups
+        groups._mode_cache.clear()
     elif what == "channels":
         from handlers import subscription
         await subscription.extra_channels(force=True)
@@ -354,7 +357,10 @@ async def api_update(request: web.Request) -> web.Response:
         rows = await db.upsert("calc_quota", {"user_id": int(request.match_info["id"]), **values},
                                on_conflict="user_id", returning=True)
         return web.json_response({"row": rows[0] if rows else None})
-    rows = await db.update(request.match_info["t"], values, returning=True, **_pk_filters(t, request.match_info["id"]))
+    keys = _pk_filters(t, request.match_info["id"])
+    rows = await db.update(request.match_info["t"], values, returning=True, **keys)
+    if request.match_info["t"] == "tg_groups":          # havola rejimi guruhniki: ikkala bot qatorida bir xil bo'lsin
+        await db.update("tg_groups", values, chat_id=keys["chat_id"])
     await _after(t)
     return web.json_response({"row": rows[0] if rows else None})
 

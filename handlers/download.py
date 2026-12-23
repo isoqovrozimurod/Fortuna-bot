@@ -128,6 +128,12 @@ NUM_FMT = '[>=1000000]# ### ##0;[>=1000]# ##0;0'
 PLAIN_NUMBERS = {"T/r", "Telegram ID", "Chat ID", "Tartib"}
 
 
+def _cell(v):
+    """Ismdagi boshqaruv belgilari butun hisobotni yiqitmasin."""
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    return ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+
+
 def to_xlsx(sheets: list[tuple[str, list[str], list[list]]]) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -140,7 +146,7 @@ def to_xlsx(sheets: list[tuple[str, list[str], list[list]]]) -> bytes:
         ws = wb.create_sheet(title[:31])
         ws.append(headers)
         for r in rows:
-            ws.append(r)
+            ws.append([_cell(v) for v in r])
         for cell in ws[1]:
             cell.fill, cell.font = head_fill, head_font
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
@@ -148,6 +154,8 @@ def to_xlsx(sheets: list[tuple[str, list[str], list[list]]]) -> bytes:
         plain = {i for i, h in enumerate(headers, 1) if h in PLAIN_NUMBERS}      # ID, T/r — formatsiz
         for row in ws.iter_rows(min_row=2):
             for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"                 # "=" bilan boshlangan ism formula emas, matn
                 if cell.column not in plain and isinstance(cell.value, int) and not isinstance(cell.value, bool):
                     cell.number_format = NUM_FMT                                 # 1 000 / 124 254 256
         for i, h in enumerate(headers, 1):
@@ -266,4 +274,4 @@ async def cb_download(call: CallbackQuery, bot: Bot):
                           "📦 <b>Barcha ro'yxatlar</b>" if key == "all" else f"📊 {SHEETS[key][0]}")
     except Exception as e:  # noqa: BLE001
         logger.error("Eksport xato (%s): %s", key, e)
-        await call.message.answer(f"❌ Xato: <code>{e}</code>")
+        await call.message.answer(f"❌ Xato: <code>{html.escape(str(e))[:300]}</code>")

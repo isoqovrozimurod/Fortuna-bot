@@ -856,13 +856,13 @@ async def pmc_edit_apply(message: Message, state: FSMContext, bot: Bot):
     ok, fail = 0, 0
     for uid, mid in camp["recipients"].items():
         try:
-            await bot.edit_message_text(message.text, chat_id=uid, message_id=mid)
+            await bot.edit_message_text(message.html_text, chat_id=uid, message_id=mid)
             ok += 1
             continue
         except Exception:
             pass
         try:
-            await bot.edit_message_caption(chat_id=uid, message_id=mid, caption=message.text)
+            await bot.edit_message_caption(chat_id=uid, message_id=mid, caption=message.html_text)
             ok += 1
         except Exception as e:
             fail += 1

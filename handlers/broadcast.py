@@ -89,6 +89,8 @@ async def send_items(bot: Bot, chat_id: int, items: list[dict]) -> None:
                 break
             except TelegramRetryAfter as e:
                 await asyncio.sleep(e.retry_after + 1)
+        else:                       # uch marta ham bo'lmadi — "yuborildi" deb sanalmasin
+            raise RuntimeError("flood")
         await asyncio.sleep(0.04)
 
 
@@ -102,7 +104,7 @@ async def preview(call: CallbackQuery, state: FSMContext, bot: Bot):
     try:
         await send_items(bot, call.from_user.id, items)
     except TelegramBadRequest as e:
-        return await call.message.answer(f"⚠️ Xabar yuborilmadi: {e}\nYopiq kanal posti bo'lsa — bot o'sha "
+        return await call.message.answer(f"⚠️ Xabar yuborilmadi: {html.escape(str(e))}\nYopiq kanal posti bo'lsa — bot o'sha "
                                          "kanalda admin bo'lishi kerak. Qaytadan /broadcast.")
     count = len(await users.active_ids())
     await state.set_state(BroadcastFSM.confirming)
@@ -131,8 +133,9 @@ async def deliver(ids: list[int], send_one, status: Message) -> list[int]:
             await users.set_status(changes)
         except Exception as e:  # noqa: BLE001
             logger.error("Holatlarni yozib bo'lmadi: %s", e)
-    await status.edit_text(f"✅ <b>Yuborildi!</b>\n\n👥 Jami: {len(ids)}\n✅ Muvaffaqiyatli: {len(ok)}\n"
-                           f"❌ Bloklagan / xato: {len(ids) - len(ok)}")
+    with contextlib.suppress(Exception):      # status xabari o'chirilgan bo'lsa ham natija qaytadi va yoziladi
+        await status.edit_text(f"✅ <b>Yuborildi!</b>\n\n👥 Jami: {len(ids)}\n✅ Muvaffaqiyatli: {len(ok)}\n"
+                               f"❌ Bloklagan / xato: {len(ids) - len(ok)}")
     return ok
 
 

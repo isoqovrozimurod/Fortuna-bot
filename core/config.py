@@ -1,8 +1,8 @@
 """Barcha sozlamalar shu yerda — env o'zgaruvchilar faqat shu fayldan o'qiladi.
 
 Bir xil kod ikki joyda ishlaydi:
-  * @gallaorol_fbbot   — render.com
-  * @fortunakredit_bot — koyeb.com
+  * @fortunakredit_bot — render.com
+  * @gallaorol_fbbot   — koyeb.com
 Farq faqat env o'zgaruvchilarida (BOT_TOKEN, FEATURES va h.k.).
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ class Settings:
 
     # Ikkala bot uchun UMUMIY rejali ishlar (reklama nazorati, tug'ilgan kun
     # tabrigi) — faqat bitta deploymentda ishlashi kerak. Bo'sh bo'lsa,
-    # global Redis qulfini birinchi olgan bot bajaradi.
+    # umumiy qulfni (bot_locks) birinchi olgan bot bajaradi.
     #   SHARED_JOBS=1 — shu deployment bajaradi, 0 — hech qachon bajarmaydi.
     shared_jobs: str = os.getenv("SHARED_JOBS", "").strip()
 

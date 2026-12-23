@@ -92,3 +92,32 @@ def test_supabase_store_calls_rpc(monkeypatch):
 def test_store_needs_supabase(monkeypatch, enabled):
     monkeypatch.setattr(type(locks.db), "enabled", property(lambda self: enabled))
     assert isinstance(locks.build_lock_store(), locks.SupabaseLocks) is enabled
+
+
+@pytest.mark.parametrize("trouble", ["outage", "taken"])
+def test_polling_lock_comes_back(monkeypatch, trouble):
+    """on_lost berilmagan (polling) qulf: baza uzoq ishlamasa yoki boshqa nusxa olib qo'ysa ham kuzatuv to'xtamaydi."""
+    async def run():
+        s, real_sleep, clock = MemStore(), asyncio.sleep, [1000.0]
+
+        async def sleep(d):
+            clock[0] += d
+            await real_sleep(0)
+        monkeypatch.setattr(locks.asyncio, "sleep", sleep)
+        monkeypatch.setattr(locks, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
+        monkeypatch.setitem(globals(), "time", locks.time)
+        lock = locks.Lock(s, "k", "A", 90)
+        s.fail = trouble == "outage"
+        if trouble == "taken":
+            s.rows["k"] = ("B", clock[0] + 600)
+        lock.keep()
+        while clock[0] < 1500:
+            await real_sleep(0)
+        assert not lock.task.done()
+        s.fail = False
+        while clock[0] < 1900:
+            await real_sleep(0)
+        assert lock.held and s.rows["k"][0] == "A"
+        await lock.release()
+        assert "k" not in s.rows
+    asyncio.run(asyncio.wait_for(run(), 10))

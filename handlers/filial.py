@@ -122,7 +122,7 @@ async def region_view(i: int) -> tuple[str, InlineKeyboardMarkup] | None:
     items = [b for b in await content.branches() if b.get("region") == regs[i]]
     btns = [(b["name"], f"br:f:{b['id']}") for b in items]
     rows = [btns[j:j + 2] for j in range(0, len(btns), 2)] + [[("🔙 Orqaga", "br:list")]]
-    return f"🏙 <b>{regs[i]}</b> — {len(items)} ta filial\n\nFilialni tanlang:", ikb(rows)
+    return f"🏙 <b>{html.escape(regs[i])}</b> — {len(items)} ta filial\n\nFilialni tanlang:", ikb(rows)
 
 
 @router.callback_query(F.data.startswith("br:r:"))

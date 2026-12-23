@@ -89,26 +89,31 @@ class Lock:
         self.task = asyncio.create_task(self._loop(on_lost))
 
     async def _loop(self, on_lost) -> None:
+        """on_lost berilsa — qulf yo'qolganda chaqiriladi va kuzatuv tugaydi (umumiy ishlar to'xtaydi).
+        Berilmasa (polling) — to'xtamaydi: baza uzoq ishlamay qolsa ham, tiklangach qulf qaytarib olinadi."""
         interval, delay, last_ok = max(5, self.ttl // 2), max(5, self.ttl // 2), time.monotonic()
         while True:
             await asyncio.sleep(delay)
             try:
-                if not await self.store.take(self.key, self.value, self.ttl):
+                self.held = await self.store.take(self.key, self.value, self.ttl)
+                delay = interval
+                if not self.held:
                     logger.critical("Qulf boshqa servisga o'tdi: %s", self.key)
-                    break
-                delay, last_ok = interval, time.monotonic()
+                    if on_lost:
+                        break
+                    continue
+                last_ok = time.monotonic()
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 — bitta tarmoq xatosi qulfni yo'qotmasin
                 logger.error("Qulf yangilanmadi (%s): %s", self.key, e)
-                if time.monotonic() - last_ok < self.ttl * 0.8:
-                    delay = 5
+                if not on_lost or time.monotonic() - last_ok < self.ttl * 0.8:
+                    delay = 5 if time.monotonic() - last_ok < self.ttl * 0.8 else interval
                     continue
                 logger.critical("Qulf uzoq yangilanmadi: %s", self.key)
                 break
         self.held = False
-        if on_lost:
-            on_lost()
+        on_lost()
 
     async def release(self) -> None:
         for task in (self.watcher, self.task):

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import html
 import re
 import time
 
@@ -157,7 +158,7 @@ async def on_channel(msg: Message, state: FSMContext):
     try:
         await db.upsert("sub_channels", {"channel": ch}, on_conflict="channel")
     except DBError as e:
-        return await msg.answer(f"❌ Saqlanmadi: {e}")
+        return await msg.answer(f"❌ Saqlanmadi: {html.escape(str(e))}")
     await extra_channels(force=True)
     _ok_until.clear()
     await msg.answer(f"✅ Qo'shildi: {ch}")

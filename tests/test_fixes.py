@@ -227,7 +227,7 @@ def test_only_own_contact(bot, monkeypatch, contact_id, accepted):
                                                   ("member", None, False)])
 def test_screenshot_with_link_counted(bot, monkeypatch, role, caption, deleted):
     async def run():
-        counted = []
+        counted, marked = [], []
 
         async def rpc(fn, args):
             counted.append(args["p_day"])
@@ -241,12 +241,17 @@ def test_screenshot_with_link_counted(bot, monkeypatch, role, caption, deleted):
         monkeypatch.setattr(reklama.db, "select", nothing)
         monkeypatch.setattr(reklama, "register", nothing)
         bot.role = role
+
+        async def kv_set(key, value):
+            marked.append(key)
+        monkeypatch.setattr(reklama, "kv_set", kv_set)
         sent = datetime(2026, 12, 13, 18, 59, tzinfo=timezone.utc)        # Toshkentda 13-dekabr 23:59
         await dispatcher(groups.router, reklama.router).feed_update(bot, update(message=message(
             USER, chat=Chat(id=GROUP, type="supergroup", title="R"), caption=caption, date=sent,
             photo=[PhotoSize(file_id="a", file_unique_id="b", width=1, height=1)])))
         own = [c for c in bot.calls if type(c).__name__ == "DeleteMessage"]
         assert counted == ["2026-12-13"] and bool(own) == deleted
+        assert [m.startswith("ad_link:") for m in marked] == ([True] if deleted else [])   # bot o'chirgani ayrilmaydi
     monkeypatch.setattr(reklama, "_last_reply", {})
     asyncio.run(run())
 
@@ -329,3 +334,141 @@ def test_pension_limits():
     pay = scoring.ann_payment(50_000_000, RATE, 36)
     assert calc("pensiya", 50_000_000, pay / 0.6, t=36)["status"] == "extra"
     assert calc("pensiya", 50_000_000, 10 ** 8, t=36)["max_base"][36]["ann"] == 50_000_000
+
+
+# ── Guruh havola rejimi va tekshiruvi ─────────────────────────────────────
+def test_link_mode_refreshes(monkeypatch):
+    """Panelda o'zgartirilgan rejim bot qayta ishga tushmasdan kuchga kiradi; baza ishlamasa oxirgisi qoladi."""
+    async def run():
+        mode, at = ["ruxsat"], [0.0]
+
+        async def select(*a, **k):
+            if not mode:
+                raise groups.DBError("x")
+            return [{"link_mode": mode[0]}]
+        monkeypatch.setattr(groups.db, "select", select)
+        monkeypatch.setattr(groups.time, "monotonic", lambda: at[0])
+        assert await groups.get_mode(-5) == "ruxsat"
+        mode[0] = "jim_ochirish"
+        assert await groups.get_mode(-5) == "ruxsat"
+        at[0] = groups.MODE_TTL + 1
+        assert await groups.get_mode(-5) == "jim_ochirish"
+        mode.clear()
+        at[0] *= 3
+        assert await groups.get_mode(-5) == "jim_ochirish"
+    monkeypatch.setattr(groups, "_mode_cache", {})
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(run())
+    finally:
+        monkeypatch.undo()
+        loop.close()
+
+
+@pytest.mark.parametrize("error,written", [(reklama.TelegramBadRequest(method=None, message="chat not found"), ["Faol emas"]),
+                                           (RuntimeError("tarmoq"), [])])
+def test_network_error_does_not_mark_group_inactive(monkeypatch, error, written):
+    saved = []
+
+    async def rows(*a, **k):
+        return [{"chat_id": -5}]
+
+    async def save(table, values, **_):
+        saved.append(values["status"])
+
+    class B:
+        id = 1
+
+        async def get_chat_member(self, *a):
+            raise error
+    monkeypatch.setattr(groups.db, "select_all", rows)
+    monkeypatch.setattr(groups.db, "update", save)
+    asyncio.run(groups.recheck_groups(B()))
+    assert saved == written
+
+
+def test_panel_link_mode_applies_to_both_bots(monkeypatch):
+    from types import SimpleNamespace
+
+    from web import panel
+    calls = []
+
+    async def save(table, values, returning=False, **f):
+        calls.append(f)
+        return [values]
+
+    async def body():
+        return {"link_mode": "ruxsat"}
+    monkeypatch.setattr(panel.db, "update", save)
+    monkeypatch.setattr(groups, "_mode_cache", {-5: ("jim_ochirish", 0.0)})
+    asyncio.run(panel.api_update(SimpleNamespace(match_info={"t": "tg_groups", "id": "-5|bot_a"}, json=body)))
+    assert calls == [{"chat_id": "eq.-5", "bot": "eq.bot_a"}, {"chat_id": "eq.-5"}] and not groups._mode_cache
+
+
+# ── Maxsus belgilar: &, <, "=" ────────────────────────────────────────────
+def test_branch_fields_saved_as_plain_text(monkeypatch):
+    from handlers import editor, filial
+
+    async def coords(_):
+        return None
+    monkeypatch.setattr(editor, "resolve_coords", coords)
+    url = "https://maps.google.com/?q=1&z=2"
+    values, _ = asyncio.run(editor.parse_value(editor.BRANCH.field("map_url"), message(USER, text=url)))
+    assert values == {"map_url": url}
+
+    async def get(_):
+        return "1200"
+    monkeypatch.setattr(filial.content, "get", get)
+    shown = asyncio.run(filial.branch_text({"name": "A & B", **values}))
+    assert "q=1&amp;z=2" in shown and "&amp;amp;" not in shown and "A &amp; B" in shown
+    values, _ = asyncio.run(editor.parse_value(editor.PRODUCT.field("conditions"), message(USER, text="a & b")))
+    assert values == {"conditions": "a &amp; b"}                # HTML sifatida ko'rsatiladigan maydon o'zgarmagan
+
+
+def test_report_survives_odd_names():
+    import io
+
+    from openpyxl import load_workbook
+
+    from handlers import download
+    data = download.to_xlsx([("Test", ["Ism", "Son"], [["=1+1", 5], ["A\x0bB", 1000]])])
+    ws = load_workbook(io.BytesIO(data))["Test"]
+    assert (ws["A2"].value, ws["A2"].data_type) == ("=1+1", "s") and ws["A3"].value == "AB" and ws["B3"].value == 1000
+
+
+def test_broadcast_result_survives_deleted_status():
+    from types import SimpleNamespace
+
+    from handlers import broadcast
+
+    async def edit(*a, **k):
+        raise RuntimeError("message to edit not found")
+
+    async def one(uid):
+        pass
+    assert asyncio.run(broadcast.deliver([1, 2], one, SimpleNamespace(edit_text=edit))) == [1, 2]
+
+
+def test_personal_edit_keeps_special_chars(monkeypatch):
+    from types import SimpleNamespace
+
+    from handlers import personal_message as pm
+    sent = []
+
+    class B:
+        async def edit_message_text(self, text, **_):
+            sent.append(text)
+
+    class St:
+        async def get_data(self):
+            return {"edit_campaign_id": "c"}
+
+        async def clear(self):
+            pass
+
+    async def answer(*a, **k):
+        pass
+    monkeypatch.setitem(pm._campaigns, "c", {"recipients": {5: 1}})
+    src = message(USER, text="5 < 7 & 8")
+    asyncio.run(pm.pmc_edit_apply(SimpleNamespace(text=src.text, html_text=src.html_text, answer=answer), St(), B()))
+    assert sent == ["5 &lt; 7 &amp; 8"]

@@ -1,5 +1,5 @@
 """Fortuna bot — kirish nuqtasi. Bitta kod ikki servisda ishlaydi:
-  @gallaorol_fbbot (render.com) va @fortunakredit_bot (koyeb.com) — farqi faqat BOT_TOKEN.
+  @fortunakredit_bot (render.com) va @gallaorol_fbbot (koyeb.com) — farqi faqat BOT_TOKEN.
 
   • keep_alive.py  — health-check + bosh admin web paneli (/panel)
   • Qulf (Supabase bot_locks) — bitta bot tokeni bilan faqat bitta polling (TelegramConflict bo'lmaydi)
@@ -125,9 +125,10 @@ async def main() -> None:
                 logger.warning("Polling qulfi band, %s s dan keyin qayta urinamiz", delay)
                 await asyncio.sleep(delay)
                 delay = min(delay + 5, 30)
-            if got:
-                polling.keep()
-                locks.append(polling)
+            if got is None:
+                logger.warning("Baza javob bermadi: polling qulfsiz boshlanadi, qulf fonda olinadi")
+            polling.keep()
+            locks.append(polling)
 
         dp = setup_dispatcher()
         with suppress(Exception):

@@ -13,10 +13,12 @@ import contextlib
 import html
 import logging
 import re
+import time
 from datetime import datetime
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.filters import Command
 from aiogram.types import (CallbackQuery, ChatMemberUpdated, InlineKeyboardButton as Btn,
                            InlineKeyboardMarkup, Message)
@@ -33,7 +35,8 @@ MODES = {"ogohlantirib_ochirish": "🗑️ O'chirish + ogohlantirish",
          "jim_ochirish": "🔇 Jim o'chirish",
          "ruxsat": "✅ Ruxsat berish"}
 DEFAULT_MODE = "jim_ochirish"
-_mode_cache: dict[int, str] = {}
+_mode_cache: dict[int, tuple[str, float]] = {}
+MODE_TTL = 300              # panelda yoki ikkinchi botda o'zgartirilsa, shuncha soniyada kuchga kiradi
 LINK_RE = re.compile(r"(https?://|t\.me/|telegram\.me/|www\.)", re.IGNORECASE)
 GROUPS = {"group", "supergroup"}
 
@@ -56,13 +59,15 @@ async def upsert_group(chat_id: int, title: str, chat_type: str, admin: bool) ->
 
 
 async def get_mode(chat_id: int) -> str:
-    if chat_id not in _mode_cache:
+    mode, at = _mode_cache.get(chat_id, (DEFAULT_MODE, None))
+    if at is None or time.monotonic() - at > MODE_TTL:
         try:
             rows = await db.select("tg_groups", select="link_mode", chat_id=f"eq.{chat_id}", limit=1)
-            _mode_cache[chat_id] = rows[0]["link_mode"] if rows else DEFAULT_MODE
         except DBError:
-            return DEFAULT_MODE
-    return _mode_cache[chat_id]
+            return mode                     # baza ishlamasa — oxirgi ma'lum sozlama
+        mode = rows[0]["link_mode"] if rows else DEFAULT_MODE
+        _mode_cache[chat_id] = mode, time.monotonic()
+    return mode
 
 
 @router.my_chat_member(F.chat.type.in_(GROUPS))
@@ -81,8 +86,11 @@ async def recheck_groups(bot: Bot) -> int:
         try:
             m = await bot.get_chat_member(r["chat_id"], bot.id)
             admin = m.status in ("administrator", "creator")
-        except Exception:  # noqa: BLE001 — chiqarilgan / topilmadi
+        except (TelegramForbiddenError, TelegramBadRequest):      # chiqarilgan / topilmadi
             admin = False
+        except Exception as e:  # noqa: BLE001 — tarmoq xatosi: "Faol emas" deb yozib qo'ymaymiz
+            logger.warning("Guruh tekshirilmadi (%s): %s", r["chat_id"], e)
+            continue
         with contextlib.suppress(DBError):
             await db.update("tg_groups", {"status": "Faol" if admin else "Faol emas", "checked_at": _now()},
                             chat_id=f"eq.{r['chat_id']}", bot=f"eq.{runtime.bot_username}")
@@ -145,6 +153,7 @@ async def on_link(msg: Message, bot: Bot):
         from handlers import reklama
         if reklama.is_image(msg):               # izohida havola bor screenshot: avval sanaladi, keyin o'chiriladi
             await reklama.on_screenshot(msg, bot)
+            await reklama.keep_linked(msg.message_id)
     try:
         await msg.delete()
     except Exception:  # noqa: BLE001 — huquq yo'q yoki ikkinchi bot allaqachon o'chirgan
@@ -185,7 +194,7 @@ async def cb_link_mode(call: CallbackQuery, bot: Bot):
         await db.update("tg_groups", {"link_mode": mode}, chat_id=f"eq.{chat.id}")   # barcha botlar uchun
     except DBError:
         return await call.answer("❌ Saqlanmadi", show_alert=True)
-    _mode_cache[chat.id] = mode
+    _mode_cache[chat.id] = mode, time.monotonic()
     await call.answer("✅ Saqlandi")
     with contextlib.suppress(Exception):
         await call.message.edit_text(f"🔗 <b>Havola (reklama) nazorati</b>\n\nJoriy holat: <b>{MODES[mode]}</b>",

@@ -265,9 +265,11 @@ class Store:
     """ad_events va ad_counts uchun soxta PostgREST."""
     def __init__(self, ids, count, uid=2, dup=()):
         self.events = [{"message_id": i, "staff_id": uid, "duplicate": i in dup} for i in ids]
-        self.count, self.uid = count, uid
+        self.count, self.uid, self.linked = count, uid, []
 
     async def select_all(self, table, **f):
+        if table == "bot_kv":
+            return [{"key": f"ad_link:{i}"} for i in self.linked]
         return [e for e in self.events if not (f.get("duplicate") == "eq.false" and e["duplicate"])]
 
     async def select(self, table, **f):
@@ -410,3 +412,96 @@ def test_album_gets_single_final_reply(store, monkeypatch):
         await asyncio.sleep(0.15)
     asyncio.run(go())
     assert len(replies) == 2 and "4/2" in replies[1][1] and bot.removed == [103]
+
+
+# ── 23.12.2026 tekshiruvida topilgan holatlar ─────────────────────────────
+def test_recheck_cancelled_midway_still_subtracts(store):
+    """Tekshiruv o'rtasida yangi rasm kelsa (task bekor qilinsa), qator o'chib, son kamaymay qolmasin."""
+    st, bot = store([10, 11, 12], 3), GroupBot(deleted=[10])
+    slow = st.request
+
+    async def request(*a, **k):
+        row = await slow(*a, **k)
+        await asyncio.sleep(0.05)
+        return row
+    reklama.db.request = request                            # store fixture'dagi monkeypatch qaytaradi
+
+    async def go():
+        task = asyncio.create_task(reklama.recheck(bot, 2))
+        await asyncio.sleep(0.02)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await asyncio.sleep(0.1)
+    asyncio.run(go())
+    assert len(st.events) == 2 and st.count == 2
+
+
+@pytest.mark.parametrize("wait,count", [(0, 1), (999, 2)])
+def test_flood_does_not_lose_subtraction(store, wait, count):
+    """Ikkinchi rasmda Telegram cheklovi: qisqa bo'lsa kutiladi, uzoq bo'lsa ham topilgani ayirilgan bo'ladi."""
+    st, bot, hits = store([10, 11, 12], 3), GroupBot(deleted=[10, 11]), []
+    plain = bot.edit_message_reply_markup
+
+    async def edit(chat_id, message_id):
+        if message_id == 11 and not hits:
+            hits.append(1)
+            raise reklama.TelegramRetryAfter(method=None, message="flood", retry_after=wait - 1 if not wait else wait)
+        await plain(chat_id, message_id)
+    bot.edit_message_reply_markup = edit
+    asyncio.run(reklama.recheck(bot, 2))
+    assert st.count == count == len(st.events)
+
+
+def test_photo_removed_by_bot_for_link_stays_counted(store):
+    st = store([10, 11], 2)
+    st.linked = [10]                                        # izohida havola bor edi — botning o'zi o'chirgan
+    asyncio.run(reklama.recheck(GroupBot(deleted=[10]), 2))
+    assert st.count == 2 and len(st.events) == 2
+
+
+@pytest.mark.parametrize("error,answered", [("Bad Request: message to be replied not found", True),
+                                            ("Bad Request: chat not found", False)])
+def test_reply_when_photo_already_gone(error, answered):
+    out = []
+
+    async def reply(text, **_):
+        raise reklama.TelegramBadRequest(method=None, message=error)
+
+    async def answer(text, **_):
+        out.append(text)
+    msg = NS(reply=reply, answer=answer)
+    if answered:
+        asyncio.run(reklama.reply_to(msg, "x"))
+    else:
+        with pytest.raises(reklama.TelegramBadRequest):
+            asyncio.run(reklama.reply_to(msg, "x"))
+    assert out == (["x"] if answered else [])
+
+
+@pytest.mark.parametrize("name,uid", [("Aziz", 2), ("Bobur", 3), ("Notanish", None)])
+def test_owner_found_by_name_when_photos_mix(monkeypatch, name, uid):
+    """Javob 2,5 soniya kechikadi: eng yaqin rasm boshqa xodimniki bo'lishi mumkin."""
+    async def select(table, **_):
+        return [{"staff_id": 3}, {"staff_id": 2}, {"staff_id": 3}]
+
+    async def member(chat_id, user_id):
+        return NS(user=NS(full_name={2: "Aziz", 3: "Bobur"}[user_id]))
+    monkeypatch.setattr(reklama, "_last_reply", {})
+    monkeypatch.setattr(reklama.db, "select", select)
+    day = datetime(2026, 12, 23).date()
+    assert asyncio.run(reklama.owner_of(NS(get_chat_member=member), GROUP, 50, day, name)) == uid
+    reklama._last_reply[7] = (50, 1, "X")
+    assert asyncio.run(reklama.owner_of(NS(get_chat_member=member), GROUP, 50, day, name)) == 7
+
+
+def test_clip_never_cuts_a_tag():
+    text = "\n".join(f'<a href="tg://user?id={i}">Xodim {i}</a>' for i in range(300))
+    short = reklama.clip(text)
+    assert len(short) <= 4002 and short.count("<a ") == short.count("</a>") and reklama.clip("qisqa") == "qisqa"
+
+
+def test_broadcast_flood_not_counted_as_sent(monkeypatch):
+    async def copy(*a):
+        raise broadcast.TelegramRetryAfter(method=None, message="flood", retry_after=-1)
+    with pytest.raises(RuntimeError):
+        asyncio.run(broadcast.send_items(NS(copy_message=copy), 5, [{"forward": False, "chat": 1, "id": 1}]))

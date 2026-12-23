@@ -18,7 +18,7 @@ from .config import (FIELDS, MONTHS_UZ, SOURCE_KIND, SOURCE_QUESTION, STATUS_SEN
                      boss_id, is_boss_view)
 from .db import KassaDBError, get_db
 from .keyboards import btn, kb_field, kb_menu, kb_report
-from .logic import (clean_source, compute, fmt, fmt_date, label_with_source, net_income, parse_amount,
+from .logic import (clean_source, compute, diff_text, fmt, fmt_date, gap_text, label_with_source, net_income, parse_amount,
                     parse_date, short_branch, today_tz)
 from .render import render_report
 from .sheets import schedule_sheets_sync
@@ -87,6 +87,29 @@ async def _ask_field(message: Message, state: FSMContext, idx: int) -> None:
     await state.update_data(idx=idx, pmid=sent.message_id)
 
 
+def _boshi_note(data: dict) -> str:
+    """Kun boshi oldingi qoldiqqa teng emas: qancha farq va qaysi kunlar hisobotsiz qolgan."""
+    boshi, qoldiq = int(data["boshi"]), int(data.get("prev_qoldiq", 0))
+    note = (f"⚠️ <b>Oldingi qoldiqqa mos emas</b>\n{fmt_date(data['prev_sana'])} qoldig'i: {fmt(qoldiq)}\n"
+            f"Farq: <b>{diff_text(boshi, qoldiq)}</b>")
+    if gap := gap_text(data["prev_sana"], date.fromisoformat(data["sana"])):
+        note += f"\nHisobot kiritilmagan: {gap}"
+    return note
+
+
+async def _next_day_note(sana: date, qoldiq: int) -> str:
+    """Eski kun tuzatilganda keyingi hisobotning kun boshi o'zi o'zgarmaydi — shuni eslatadi."""
+    try:
+        nxt = await get_db().next(sana)
+    except KassaDBError as e:                    # hisobot saqlangan, eslatma chiqmasa ham bo'ladi
+        logger.warning("Keyingi hisobot tekshirilmadi: %s", e)
+        return ""
+    if not nxt or int(nxt["kun_boshiga"]) == int(qoldiq):
+        return ""
+    return (f"\n\n⚠️ <b>Keyingi hisobot mos emas</b>\n{fmt_date(nxt['sana'])} kun boshi: {fmt(nxt['kun_boshiga'])}\n"
+            f"Farq: <b>{diff_text(nxt['kun_boshiga'], qoldiq)}</b>\nKerak bo'lsa, uni ham tuzating: /kassa → 📅 Boshqa sana")
+
+
 async def _show_confirm(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     boshi = int(data["boshi"])
@@ -95,7 +118,7 @@ async def _show_confirm(message: Message, state: FSMContext) -> None:
     sana = date.fromisoformat(data["sana"])
     lines = [f"📒 <b>Tekshiring</b> — {fmt_date(sana)}", "", f"Kun boshiga qoldiq: <b>{fmt(boshi)}</b>"]
     if data.get("boshi_qolda"):
-        lines.append(f"⚠️ <i>qo'lda o'zgartirilgan (kechagi hisobot: {fmt(data.get('prev_qoldiq', 0))})</i>")
+        lines.append(_boshi_note(data))
     lines.append("")
     manba = data.get("manba") or {}
     for key, _ in active_fields(data["rejim"]):
@@ -271,9 +294,11 @@ async def cb_mode(call: CallbackQuery, state: FSMContext):
     )
     if prev:
         await state.update_data(boshi=int(prev["qoldiq"]))
+        gap = gap_text(prev["sana"], sana)
+        gap = (f"\n\n⚠️ Hisobot kiritilmagan: <b>{gap}</b>\nKassadagi haqiqiy summani tekshiring." if gap else "")
         sent = await call.message.answer(
             f"Kun boshiga qoldiq: <b>{fmt(prev['qoldiq'])}</b>\n"
-            f"<i>({fmt_date(prev['sana'])} hisobotining oxirgi qoldig'i)</i>\n\nTo'g'rimi?",
+            f"<i>({fmt_date(prev['sana'])} hisobotining oxirgi qoldig'i)</i>{gap}\n\nTo'g'rimi?",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [btn("✅ To'g'ri", "ks:boshi:ok"), btn("✏️ O'zgartirish", "ks:boshi:edit")],
                 [btn("❌ Bekor qilish", "ks:cancel")]]),
@@ -317,6 +342,9 @@ async def msg_boshi(message: Message, state: FSMContext):
     data = await state.get_data()
     qolda = bool(data.get("prev_sana")) and n != int(data.get("prev_qoldiq", 0))
     await state.update_data(boshi=n, boshi_qolda=qolda)
+    if qolda:
+        await message.answer(_boshi_note(await state.get_data())
+                             + "\n\nTo'g'ri bo'lsa, davom eting. Xato yozgan bo'lsangiz, ⬅️ Orqaga ni bosing.")
     await _ask_field(message, state, 0)
 
 
@@ -500,7 +528,8 @@ async def cb_save(call: CallbackQuery, state: FSMContext):
     await call.message.answer_photo(
         BufferedInputFile(render_report(row), filename=f"kassa_{row['sana']}.png"),
         caption=(f"✅ Saqlandi — {fmt_date(sana)} (versiya {row['versiya']})\n"
-                 f"Hammasi to'g'ri bo'lsa, boshliqqa yuboring."),
+                 f"Hammasi to'g'ri bo'lsa, boshliqqa yuboring."
+                 + await _next_day_note(sana, row["qoldiq"])),
         reply_markup=kb_report(row),
     )
 

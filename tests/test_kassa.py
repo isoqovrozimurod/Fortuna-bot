@@ -91,6 +91,10 @@ class FakeDB:
         ks = sorted(k for k in self.rows if k < sana.isoformat())
         return dict(self.rows[ks[-1]]) if ks else None
 
+    async def next(self, sana):
+        ks = sorted(k for k in self.rows if k > sana.isoformat())
+        return dict(self.rows[ks[0]]) if ks else None
+
     async def month(self, y, m):
         return [dict(self.rows[k]) for k in sorted(self.rows) if k.startswith(f"{y}-{m:02d}")]
 
@@ -244,9 +248,11 @@ def test_prev_balance_suggested_and_manual_override_flagged(h):
         assert "150" in h.last_text() and "To'g'rimi" in h.last_text()
         await h.press("ks:boshi:edit")
         await h.text("140")
+        warn = [c.text for c in sent(h.session, SendMessage) if "mos emas" in c.text]
+        assert len(warn) == 1 and "10 so'm kam" in warn[0] and "kiritilmagan" not in warn[0]   # darhol aytadi
         for v in ("10", "0"):
             await h.text(v)
-        assert "qo'lda o'zgartirilgan" in h.last_text()
+        assert "mos emas" in h.last_text() and "10 so'm kam" in h.last_text()                  # tasdiqlashda ham
         await h.press("ks:save")
         assert h.db.rows["2026-11-16"]["kun_boshiga_qolda"] is True
     run(go())
@@ -461,3 +467,68 @@ def test_db_lists_banks_and_branches(monkeypatch):
 def test_quick_mode_has_two_fields():
     assert [k for k, _ in khandlers.active_fields("asosiy")] == ["mijoz_tushum", "berilgan_kredit"]
     assert len(khandlers.active_fields("hammasi")) == 8
+
+
+# ───────── Kun boshi va oldingi qoldiq farqi ─────────
+
+@pytest.mark.parametrize("prev,sana,text", [
+    (None, date(2026, 12, 16), ""), ("2026-12-15", date(2026, 12, 16), ""),
+    ("2026-12-19", date(2026, 12, 21), "20.12.2026"),
+    ("2026-12-04", date(2026, 12, 16), "05.12.2026 – 15.12.2026 (11 kun)")])
+def test_gap_text(prev, sana, text):
+    assert klogic.gap_text(prev, sana) == text
+
+
+def test_missing_days_mentioned_with_difference(h):
+    """16.12.2026: 4-dekabrdan keyin 11 kun hisobot yo'q, kun boshi 226 789 950 so'mga kam."""
+    async def go():
+        h.db.rows["2026-11-12"] = make_row(date(2026, 11, 12), 251_209_650, {})
+        await h.text("/kassa")
+        await h.press("ks:mode:asosiy")
+        assert "13.11.2026 – 15.11.2026 (3 kun)" in h.last_text()
+        await h.press("ks:boshi:edit")
+        await h.text("24 419 700")
+        warn = [c.text for c in sent(h.session, SendMessage) if "mos emas" in c.text][0]
+        assert "226 789 950 so'm kam" in warn and "(3 kun)" in warn
+    run(go())
+
+
+def test_same_balance_gives_no_warning(h):
+    async def go():
+        h.db.rows["2026-11-15"] = make_row(date(2026, 11, 15), 100, {"mijoz_tushum": 50})
+        await h.text("/kassa")
+        await h.press("ks:mode:asosiy")
+        await h.press("ks:boshi:ok")
+        await h.text("10"); await h.text("0")
+        await h.press("ks:save")
+        assert not [c for c in sent(h.session, SendMessage) if "⚠️" in c.text]
+        assert "⚠️" not in sent(h.session, SendPhoto)[-1].caption
+    run(go())
+
+
+@pytest.mark.parametrize("tushum,mos", [("50", True), ("70", False)])
+def test_fixing_old_day_warns_about_next_report(h, monkeypatch, tushum, mos):
+    async def go():
+        h.db.rows["2026-11-16"] = make_row(date(2026, 11, 16), 100, {"mijoz_tushum": 50})
+        h.db.rows["2026-11-17"] = make_row(date(2026, 11, 17), 150, {})
+        await h.text("/kassa")
+        await h.press("ks:mode:asosiy")
+        await h.text("100"); await h.text(tushum); await h.text("0")
+        await h.press("ks:save")
+        caption = sent(h.session, SendPhoto)[-1].caption
+        assert ("mos emas" not in caption) if mos else ("17.11.2026" in caption and "20 so'm kam" in caption)
+        assert h.db.rows["2026-11-17"]["kun_boshiga"] == 150        # bot o'zi o'zgartirmaydi
+    run(go())
+
+
+def test_next_report_check_failure_does_not_break_save(h, monkeypatch):
+    async def go():
+        async def broken(sana):
+            raise kdb.KassaDBError("x")
+        h.db.next = broken
+        await h.text("/kassa")
+        await h.press("ks:mode:asosiy")
+        await h.text("100"); await h.text("1"); await h.text("0")
+        await h.press("ks:save")
+        assert "Saqlandi" in sent(h.session, SendPhoto)[-1].caption
+    run(go())

@@ -92,3 +92,20 @@ def label_with_source(key: str, manba: dict | None) -> str:
     """'Bankdan olingan pul' + manba -> 'Bankdan olingan pul (A'loqabank)'."""
     name = (manba or {}).get(key)
     return f"{LABELS[key]} ({name})" if name else LABELS[key]
+
+
+def gap_text(prev_sana: str | None, sana: date) -> str:
+    """Oldingi hisobot bilan shu sana orasida hisobotsiz qolgan kunlar: '05.12.2026 – 15.12.2026 (11 kun)'."""
+    if not prev_sana:
+        return ""
+    first, last = date.fromisoformat(prev_sana) + timedelta(days=1), sana - timedelta(days=1)
+    if first > last:
+        return ""
+    return fmt_date(first) if first == last else f"{fmt_date(first)} – {fmt_date(last)} ({(last - first).days + 1} kun)"
+
+
+def diff_text(boshi: int, qoldiq: int) -> str:
+    """Kun boshi oldingi qoldiqdan qanchaga farq qiladi."""
+    d = int(boshi) - int(qoldiq)
+    word = "ko'p" if d > 0 else "kam"
+    return f"{fmt(abs(d))} so'm {word}"

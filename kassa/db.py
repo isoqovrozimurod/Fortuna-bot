@@ -59,6 +59,13 @@ class SupabaseDB:
         )
         return rows[0] if rows else None
 
+    async def next(self, sana: date) -> dict | None:
+        rows = await self._req(
+            "GET", "kassa_hisobot",
+            {"sana": f"gt.{sana.isoformat()}", "order": "sana.asc", "limit": "1", "select": "*"},
+        )
+        return rows[0] if rows else None
+
     async def month(self, year: int, month: int) -> list[dict]:
         start = date(year, month, 1)
         end = date(year + (month == 12), month % 12 + 1, 1)

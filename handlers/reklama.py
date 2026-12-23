@@ -153,6 +153,9 @@ async def on_leave(event: ChatMemberUpdated):
 # ── Screenshot hisoblash ──────────────────────────────────────────────────
 _last_reply: dict[int, tuple[int, int, str]] = {}      # xodim -> (xabar ID, yozilgan son, ism)
 _recheck_tasks: dict[int, asyncio.Task] = {}
+_pending: dict[int, tuple[asyncio.Task, Message]] = {}      # xodim -> (kutayotgan javob, oxirgi rasm)
+_reply_locks: dict[int, asyncio.Lock] = {}
+REPLY_AFTER = 2.5                                      # albom rasmlari yig'ilguncha kutish (soniya)
 RECHECK_AFTER = (60, 540)                              # oxirgi rasmdan 1 va 10 daqiqa keyin
 DONE_MSGS = ["✦ Tizim qayd etdi: kunlik vazifa bajarildi. Faoliyat hisobga olindi.",
              "✦ Nazorat tizimi: reja yopildi. Xodim faoliyati — normada.",
@@ -303,16 +306,44 @@ async def on_screenshot(msg: Message, bot: Bot):
         with contextlib.suppress(Exception):
             await msg.reply("⚠️ <b>Bu rasmni bugun allaqachon yuborgansiz!</b>\nYangi reklama screenshotini yuboring.")
         return
-    if not has_plan(u.id):
-        with contextlib.suppress(Exception):
+    schedule_reply(bot, msg, count)
+
+
+def schedule_reply(bot: Bot, msg: Message, count: int) -> None:
+    """Albom bir nechta alohida xabar bo'lib keladi: har biriga emas, oxirgisidan keyin bitta javob yoziladi."""
+    uid = msg.from_user.id
+    if old := _pending.pop(uid, None):
+        old[0].cancel()
+        msg = max(msg, old[1], key=lambda m: m.message_id)
+
+    async def run():
+        await asyncio.sleep(REPLY_AFTER)
+        _pending.pop(uid, None)              # shu yerdan keyin bekor qilinmaydi — yarim yuborilgan javob qolmaydi
+        try:
+            await send_reply(bot, msg, count)
+        except Exception as e:  # noqa: BLE001
+            logger.error("Screenshot javobi yuborilmadi (%s): %s", uid, e)
+
+    _pending[uid] = (asyncio.create_task(run()), msg)
+
+
+async def send_reply(bot: Bot, msg: Message, count: int) -> None:
+    """Bazadagi yakuniy sonni yozadi va shu xodimga berilgan oldingi javobni o'chiradi."""
+    u = msg.from_user
+    async with _reply_locks.setdefault(u.id, asyncio.Lock()):
+        with contextlib.suppress(DBError):
+            rows = await db.select("ad_counts", select="count", staff_id=f"eq.{u.id}",
+                                   day=f"eq.{msg.date.astimezone(TZ).date()}")
+            count = rows[0]["count"] if rows else count
+        if not has_plan(u.id):
             await msg.reply(f"📸 <b>{html.escape(u.full_name)}</b>\n✅ Qabul qilindi. Bugun: <b>{count}</b> ta")
-        return
-    text = await progress_text(u.id, u.full_name, count)
-    if old := _last_reply.pop(u.id, None):
-        with contextlib.suppress(Exception):
-            await bot.delete_message(msg.chat.id, old[0])
-    with contextlib.suppress(Exception):
-        _last_reply[u.id] = ((await msg.reply(text, disable_web_page_preview=True)).message_id, count, u.full_name)
+            return
+        text = await progress_text(u.id, u.full_name, count)
+        if old := _last_reply.pop(u.id, None):
+            with contextlib.suppress(Exception):
+                await bot.delete_message(msg.chat.id, old[0])
+        sent = await msg.reply(text, disable_web_page_preview=True)
+        _last_reply[u.id] = (sent.message_id, count, u.full_name)
 
 
 @router.message(F.func(in_group), F.func(lambda m: not (m.text or "").startswith("/")))

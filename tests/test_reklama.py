@@ -92,6 +92,11 @@ def test_boss_screenshot_reply(ads, monkeypatch):
         assert args["p_staff"] == BOSS
         return 1
 
+    async def select(table, **_):
+        return [{"count": 1}]
+    monkeypatch.setattr(reklama.db, "select", select)
+    monkeypatch.setattr(reklama, "REPLY_AFTER", 0)
+
     async def register(*a, **k):
         return False
 
@@ -101,7 +106,11 @@ def test_boss_screenshot_reply(ads, monkeypatch):
     monkeypatch.setattr(reklama, "register", register)
     msg = NS(from_user=NS(id=BOSS, is_bot=False, full_name="Boshliq"), photo=[NS(file_unique_id="x")],
              chat=NS(id=GROUP), message_id=5, date=datetime.now(reklama.TZ), reply=reply)
-    asyncio.run(reklama.on_screenshot(msg, None))
+
+    async def go():
+        await reklama.on_screenshot(msg, None)
+        await asyncio.sleep(0.05)
+    asyncio.run(go())
     assert len(replies) == 1 and "Qabul qilindi" in replies[0] and "kerak" not in replies[0]
 
 
@@ -367,3 +376,37 @@ def test_fix_command_edits_old_reply(store):
     asyncio.run(reklama.cmd_fix(msg(77), bot))
     assert st.count == 6 and gone and bot.edits[0][0] == 3020
     assert "<b>Sevinch</b>" in bot.edits[0][1] and "6/2" in bot.edits[0][1]
+
+
+# ── Albomga bitta javob ───────────────────────────────────────────────────
+def test_album_gets_single_final_reply(store, monkeypatch):
+    """23.12.2026: 3 ta rasmli albomga "3/2" va "2/2" degan ikkita javob qolgan edi."""
+    monkeypatch.setattr(reklama, "REPLY_AFTER", 0.05)
+    st, bot, replies = store([], 0), GroupBot(), []
+
+    async def rpc(fn, args):
+        await asyncio.sleep(0.01 * (4 - args["p_msg"] % 10))      # javoblar tartibsiz qaytadi
+        st.count += 1
+        return st.count
+
+    async def register(*a, **k):
+        return False
+    monkeypatch.setattr(reklama.db, "rpc", rpc)
+    monkeypatch.setattr(reklama, "register", register)
+
+    def photo(mid):
+        async def reply(text, **_):
+            await asyncio.sleep(0.01)
+            replies.append((mid, text))
+            return NS(message_id=100 + mid)
+        return NS(from_user=NS(id=2, is_bot=False, full_name="Aziz"), photo=[NS(file_unique_id=str(mid))],
+                  chat=NS(id=GROUP), message_id=mid, date=datetime.now(reklama.TZ), reply=reply)
+
+    async def go():
+        await asyncio.gather(*(reklama.on_screenshot(photo(m), bot) for m in (1, 2, 3)))
+        await asyncio.sleep(0.15)
+        assert len(replies) == 1 and replies[0][0] == 3 and "3/2" in replies[0][1]
+        await reklama.on_screenshot(photo(4), bot)                 # keyingi rasm — eski javob o'rniga yangisi
+        await asyncio.sleep(0.15)
+    asyncio.run(go())
+    assert len(replies) == 2 and "4/2" in replies[1][1] and bot.removed == [103]

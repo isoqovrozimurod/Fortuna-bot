@@ -472,3 +472,44 @@ def test_personal_edit_keeps_special_chars(monkeypatch):
     src = message(USER, text="5 < 7 & 8")
     asyncio.run(pm.pmc_edit_apply(SimpleNamespace(text=src.text, html_text=src.html_text, answer=answer), St(), B()))
     assert sent == ["5 &lt; 7 &amp; 8"]
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_bot_status_race(monkeypatch, asked):
+    """"A'zo" xabari "admin" xabari bilan birga kelib, bazaga keyinroq yetsa ham guruh "Faol" bo'lib qoladi."""
+    from types import SimpleNamespace as NS
+
+    from handlers import tanlov
+    saved, waits = {}, iter((0.05, 0))                       # birinchi ("a'zo") yozuv sekinroq
+
+    async def select(*_, **__):
+        await asyncio.sleep(next(waits))
+        return []
+
+    async def upsert(_table, row, **__):
+        saved.update(row)
+
+    async def nothing(*_, **__):
+        pass
+
+    class B:
+        id = 9
+
+        async def get_chat_member(self, *_):
+            if not asked:
+                raise OSError("tarmoq")
+            return NS(status="administrator")
+
+    monkeypatch.setattr(groups.db, "select", select)
+    monkeypatch.setattr(groups.db, "upsert", upsert)
+    monkeypatch.setattr(tanlov, "sync_menu", nothing)
+    monkeypatch.setattr(groups, "_status_lock", asyncio.Lock(), raising=False)
+
+    async def go():
+        bot = B()
+        extra = (bot,) if groups.on_bot_status.__code__.co_argcount > 1 else ()
+        await asyncio.gather(*(groups.on_bot_status(NS(chat=NS(id=GROUP, title="G", type="supergroup"), bot=bot,
+                                                       new_chat_member=NS(status=s)), *extra)
+                               for s in ("member", "administrator")))
+    asyncio.run(go())
+    assert saved["status"] == "Faol"

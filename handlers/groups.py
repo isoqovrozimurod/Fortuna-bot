@@ -36,6 +36,7 @@ MODES = {"ogohlantirib_ochirish": "🗑️ O'chirish + ogohlantirish",
          "ruxsat": "✅ Ruxsat berish"}
 DEFAULT_MODE = "jim_ochirish"
 _mode_cache: dict[int, tuple[str, float]] = {}
+_status_lock = asyncio.Lock()
 MODE_TTL = 300              # panelda yoki ikkinchi botda o'zgartirilsa, shuncha soniyada kuchga kiradi
 LINK_RE = re.compile(r"(https?://|t\.me/|telegram\.me/|www\.)", re.IGNORECASE)
 GROUPS = {"group", "supergroup"}
@@ -58,6 +59,17 @@ async def upsert_group(chat_id: int, title: str, chat_type: str, admin: bool) ->
         logger.error("Guruh saqlanmadi (%s): %s", chat_id, e)
 
 
+async def is_bot_admin(bot: Bot, chat_id: int) -> bool | None:
+    """Bot hozir shu guruhda adminmi; None — aniqlab bo'lmadi (tarmoq xatosi)."""
+    try:
+        return (await bot.get_chat_member(chat_id, bot.id)).status in ("administrator", "creator")
+    except (TelegramForbiddenError, TelegramBadRequest):          # chiqarilgan / topilmadi
+        return False
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Guruh tekshirilmadi (%s): %s", chat_id, e)
+        return None
+
+
 async def get_mode(chat_id: int) -> str:
     mode, at = _mode_cache.get(chat_id, (DEFAULT_MODE, None))
     if at is None or time.monotonic() - at > MODE_TTL:
@@ -71,25 +83,25 @@ async def get_mode(chat_id: int) -> str:
 
 
 @router.my_chat_member(F.chat.type.in_(GROUPS))
-async def on_bot_status(update: ChatMemberUpdated):
-    await upsert_group(update.chat.id, update.chat.title or "Noma'lum", update.chat.type,
-                       update.new_chat_member.status in ("administrator", "creator"))
+async def on_bot_status(update: ChatMemberUpdated, bot: Bot):
+    """"A'zo bo'ldi" va "admin bo'ldi" xabarlari deyarli birga keladi va parallel ishlanadi: eskisi yangisining ustidan
+    yozmasligi uchun navbat bilan yoziladi va holat Telegramdan qayta so'raladi."""
+    async with _status_lock:
+        admin = await is_bot_admin(bot, update.chat.id)
+        if admin is None:
+            admin = update.new_chat_member.status in ("administrator", "creator")
+        await upsert_group(update.chat.id, update.chat.title or "Noma'lum", update.chat.type, admin)
     if update.new_chat_member.status not in ("left", "kicked"):
         from handlers import tanlov
-        await tanlov.sync_menu(update.bot, update.chat.id)      # /tanlov_guruh: faqat bosh adminga, ulanmaguncha
+        await tanlov.sync_menu(bot, update.chat.id)      # /tanlov_guruh: faqat bosh adminga, ulanmaguncha
 
 
 async def recheck_groups(bot: Bot) -> int:
     """Bot har bir guruhda hali ham adminmi — kunlik tekshiruv (har bot o'zinikini)."""
     rows = await db.select_all("tg_groups", bot=f"eq.{runtime.bot_username}")
     for r in rows:
-        try:
-            m = await bot.get_chat_member(r["chat_id"], bot.id)
-            admin = m.status in ("administrator", "creator")
-        except (TelegramForbiddenError, TelegramBadRequest):      # chiqarilgan / topilmadi
-            admin = False
-        except Exception as e:  # noqa: BLE001 — tarmoq xatosi: "Faol emas" deb yozib qo'ymaymiz
-            logger.warning("Guruh tekshirilmadi (%s): %s", r["chat_id"], e)
+        admin = await is_bot_admin(bot, r["chat_id"])
+        if admin is None:                       # tarmoq xatosi: "Faol emas" deb yozib qo'ymaymiz
             continue
         with contextlib.suppress(DBError):
             await db.update("tg_groups", {"status": "Faol" if admin else "Faol emas", "checked_at": _now()},

@@ -61,6 +61,11 @@ def state(d: dict) -> str:
     return "trial" if until and until > now() else "expired"
 
 
+def label(d: dict) -> str:
+    st = state(d)
+    return "✋ Ruxsat berilmagan" if st == "expired" and not d["expires_at"] else STATES[st]
+
+
 # ── Imzo (RSA PKCS#1 v1.5, SHA-256) ───────────────────────────────────────
 _PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
@@ -144,14 +149,15 @@ async def by_link(code: str) -> dict | None:
 
 
 async def link(code: str, user_id: int) -> dict | None:
-    """Kompyuterni Telegram akkauntiga bog'laydi (havola bir martalik). Sinov muddati shu paytdan boshlanadi."""
+    """Kompyuterni Telegram akkauntiga bog'laydi (havola bir martalik). Sinov muddati shu paytdan, faqat xodimlarga:
+    begona odamda muddat ham, qoidalar ham bo'lmaydi, bosh admin tasdig'ini kutadi (ask = wait)."""
     d = await by_link(code)
     a = await app(d["app_key"]) if d else None
     if not a:
         return None
     v = {"user_id": user_id, "link_code": None, "link_until": None}
     if not d["expires_at"]:                                     # qayta ulanganda sinov yangidan berilmaydi
-        v["expires_at"] = (now() + timedelta(days=a["trial_days"])).isoformat()
+        v |= {"expires_at": (now() + timedelta(days=a["trial_days"])).isoformat()} if await is_staff(user_id) else {"ask": "wait"}
     rows = await db.update("app_devices", v, returning=True, link_code=f"eq.{code}", user_id="is.null")
     return rows[0] if rows else None
 
@@ -360,7 +366,7 @@ async def overview() -> dict:
                          "phone": (users.get(d["user_id"]) or {}).get("phone") or "", "username": (users.get(d["user_id"]) or {}).get("username") or "",
                          "ask": d["ask"], "os": d["os"], "version": d["version"], "ip": d["ip"],
                          "ips": ips.get(d["id"], []), "first": local(d["first_seen"]), "last": local(d["last_seen"]),
-                         "online": when(d["last_seen"]) > when(fresh), "state": state(d), "label": STATES[state(d)],
+                         "online": when(d["last_seen"]) > when(fresh), "state": state(d), "label": label(d),
                          "until": local(d["expires_at"]) if state(d) in ("trial", "expired") else ""} for d in devices],
             "promos": [{"code": p["code"], "app": titles.get(p["app_key"], p["app_key"]), "days": p["days"],
                         "device": p["used_by"] or p["device_id"], "state": promo_state(p), "used": local(p["used_at"]), "until": local(p["expires_at"])} for p in promos]}
@@ -375,11 +381,11 @@ async def card(title: str, a: dict, d: dict) -> str:
         f"👤 <a href=\"tg://user?id={u['id']}\">{html.escape(full_name(u))}</a>" + (f" (@{html.escape(u['username'])})" if u.get("username") else "")
         + f"\n📱 Telefon: {e(u.get('phone'))}\n🪪 {'Xodim' if await is_staff(u['id']) else 'Xodimlar ro‘yxatida yo‘q'}, ID: <code>{u['id']}</code>")
     st = state(d)
-    until = f", {local(d['expires_at'])} gacha" if st == "trial" else f" ({local(d['expires_at'])})" if st == "expired" else ""
+    until = f", {local(d['expires_at'])} gacha" if st == "trial" else f" ({local(d['expires_at'])})" if st == "expired" and d["expires_at"] else ""
     return (f"<b>{title}</b>\n\n💻 Dastur: <b>{e(a['title'])}</b>\n🖥 Kompyuter: <b>{e(d['pc'])}</b> (№{d['id']})\n"
             f"{who}\n🏢 Filial: {e(d['branch'])}\n🌐 IP manzil: <code>{e(d['ip'])}</code>\n"
             f"🪟 {e(d['os'])}, Windows foydalanuvchisi: {e(d['win_user'])}\n"
-            f"🕒 Birinchi: {local(d['first_seen'])}\n\nHolati: <b>{STATES[st]}{until}</b>")
+            f"🕒 Birinchi: {local(d['first_seen'])}\n\nHolati: <b>{label(d)}{until}</b>")
 
 
 async def take_expired() -> list[dict]:

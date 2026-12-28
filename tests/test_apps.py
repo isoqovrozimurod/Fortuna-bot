@@ -241,6 +241,32 @@ def test_one_account_many_computers(w):
     w.run(go)
 
 
+def test_only_staff_get_trial(w):
+    """Xodim bo'lmagan odam: muddat ham, foizlar ham yo'q; so'rov bosh adminga o'zi boradi, tasdiqlansa ochiladi."""
+    async def nothing(*a, **kw):
+        pass
+
+    async def go(c):
+        said = []
+
+        async def say(text, **kw):
+            said.append(text)
+        lic = await post(c, "check")
+        code = lic["link"].split("start=app_")[1]
+        await side.cb_link(NS(data=f"applink:{code}", from_user=NS(id=51), message=NS(edit_text=say), answer=nothing), w.bot)
+        chat, text, buttons = w.bot.sent[-1]
+        assert chat == HEAD and "Xodim bo'lmagan" in text and "Ruxsat berilmagan" in text and "()" not in text and "app:code:1:30" in buttons
+        assert "xodimlar ro'yxatida yo'qsiz" in said[-1]
+        lic = await post(c, "check")
+        assert lic["state"] == "expired" and lic["ask"] == "wait" and lic["until"] is None and "rules" not in lic
+        assert not await apps.take_expired() and (await apps.overview())["devices"][0]["label"] == "✋ Ruxsat berilmagan"
+        await side.on_button(NS(data="app:code:1:30", message=NS(edit_text=nothing), answer=nothing), w.bot)
+        kod = (await post(c, "check"))["offer"]["code"]
+        lic = await post(c, "promo", code=kod)
+        assert lic["state"] == "trial" and "rules" in lic and 29.9 * 86400 < lic["until"] - lic["now"] <= 30 * 86400 + 5
+    w.run(go)
+
+
 def test_relink_gives_no_new_trial(w):
     async def go(c):
         await join(c, w)

@@ -72,8 +72,11 @@ async def cb_link(call: CallbackQuery, bot: Bot):
         return await call.message.edit_text("⌛ Havola eskirgan yoki ishlatilgan. Dasturda <b>Telegram orqali kirish</b> tugmasini qayta bosing.")
     a = await apps.app(d["app_key"])
     await call.answer("Ulandi")
-    await call.message.edit_text(f"✅ <b>{html.escape(a['title'])}</b> ulandi: {html.escape(d['pc'])}\n\nDasturga qayting, u o'zi ochiladi.")
-    await notify("🆕 Dastur yangi kompyuterda ochildi", a, d, bot)
+    waits = d["ask"] == "wait"                          # xodim emas: bosh admin tasdiqlamaguncha ochilmaydi
+    await call.message.edit_text(f"✅ <b>{html.escape(a['title'])}</b> ulandi: {html.escape(d['pc'])}\n\n" + (
+        "Siz xodimlar ro'yxatida yo'qsiz, shuning uchun so'rovingiz dastur egasiga yuborildi. Tasdiqlansa, promo kod dasturning o'zida chiqadi."
+        if waits else "Dasturga qayting, u o'zi ochiladi."))
+    await notify("✋ Xodim bo'lmagan odam ruxsat so'rayapti" if waits else "🆕 Dastur yangi kompyuterda ochildi", a, d, bot, waits)
 
 
 # ── Bosh adminga xabarlar ─────────────────────────────────────────────────

@@ -10,10 +10,10 @@ Bitta kod ikki joyda ishlaydi (farqi faqat `BOT_TOKEN`):
 
 ```
 main.py            kirish nuqtasi: routerlar, Redis qulfi, rejalashtirilgan ishlar
-keep_alive.py      health-check (/ , /health) + /panel web paneli
+keep_alive.py      health-check (/ , /health) + /panel va /web sahifalari
 core/              config, Supabase (db), media ombori, sozlamalar, rollar, referal, qulflar
 handlers/          bot bo'limlari (start, products, filial, editor, reklama, panel, ...)
-web/               bosh admin paneli (panel.py + panel.html)
+web/               bosh admin paneli (panel.py + panel.html), foydalanuvchi sahifasi (cabinet.py + cabinet.html)
 kassa/ konvertatsiya/ konveyer/   alohida modullar
 sql/bot_schema.sql Supabase jadvallari (bir marta SQL Editor'da ishga tushiriladi)
 tools/migrate_sheets_to_supabase.py   Google Sheets → Supabase bir martalik ko'chirish
@@ -55,6 +55,8 @@ GitHub'ga har yuklashda o'zi ishlaydi (`.github/workflows/tests.yml`). Testlar h
 
 ## Bosh admin buyruqlari
 
+- `/web` — hamma uchun, menyuda ko'rsatilmaydi: bosh adminga panel, boshqalarga o'z sahifasi (xodimga Scoring bilan). Havola shaxsiy, 5 daqiqa, bir martalik.
+- Har kuni 08:00 da bosh adminga kecha botga qo'shilgan va chiqib ketganlar ro'yxati keladi (`handlers/members.py`; kunlik hisobot yoqilgan bo'lsa).
 - `/panel` — web panel havolasi (5 daqiqa, bir martalik). `/panel_yopish` — barcha sessiyalarni yopish.
 - `/tahrir` — kredit turlari, filiallar, telefonlar, matnlar, rasmlar, sozlamalarni bot ichida tahrirlash.
 - `/job` — vakansiyalar, `/broadcast`, `/xabar`, `/chanel`, `/reklama_reyting`, `/kassa`, `/hisobot` va boshqalar.

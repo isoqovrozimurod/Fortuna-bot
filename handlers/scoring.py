@@ -41,6 +41,7 @@ TERMS = {
 BASE_LIMIT = 0.50       # o'z daromadi bilan
 RAISED_LIMIT = 0.75     # qo'shimcha daromad bilan (asosiy daromadga nisbatan)
 STEP = 100_000          # maksimal summa shu qadamgacha pastga yaxlitlanadi
+MIN_SUM = 3_000_000     # eng kichik kredit summasi
 
 
 def max_cap(kredit_turi: str, ish_joyi: str = "") -> int:
@@ -126,6 +127,19 @@ def parse_sum(text: str | None) -> float | None:
     return parse_amount(t)
 
 
+def monthly_income(yearly: float) -> float:
+    """Yillik daromad × 88% ÷ 12."""
+    return yearly * 0.88 / 12
+
+
+def refusal(r: dict, turi: str, ish_joyi: str = "") -> str:
+    """Kredit nega ajratilmasligi (status == "no")."""
+    cap75 = raise_cap(turi, ish_joyi)
+    if cap75 and r["load_pct"] <= RAISED_LIMIT:
+        return f"{fmt(cap75)} so'mdan katta summada 75% qo'llanmaydi, chegara 50%."
+    return f"Qarz yuki {r['limit_pct'] * 100:.0f}% dan oshib ketdi."
+
+
 def extra_income(payments: float, income: float) -> int:
     """Jami to'lov daromadning 50% idan oshmasligi uchun oyiga qancha qo'shimcha daromad kerak (1 000 gacha yuqoriga)."""
     return max(0, math.ceil((payments / BASE_LIMIT - income) / 1_000 - 1e-9) * 1_000)
@@ -190,7 +204,7 @@ def result_text(data: dict, rate: float) -> str:
     summa, daromad, mavjud = data["kredit_summasi"], data["oylik_daromad"], data["mavjud_tolovlar"]
     muddat = data.get("muddat") or min(TERMS[turi])
     r = calculate_scoring(turi, summa, daromad, mavjud, ish_joyi, rate, muddat)
-    load, cap75 = r["load_pct"], raise_cap(turi, ish_joyi)
+    load = r["load_pct"]
 
     nomi = {"pensiya": "✅ Pensiya", "ish_haqi": "💼 Ish haqi", "hamkor": "🤝 Hamkor"}[turi]
     if turi == "ish_haqi":
@@ -216,11 +230,7 @@ def result_text(data: dict, rate: float) -> str:
                   f"➕ Kerak: oyiga kamida <b>{fmt(r['extra'])}</b> so'm qo'shimcha daromad",
                   f"Shunda jami daromad {fmt(jami)} so'm bo'lib, qarz yuki 50% dan oshmaydi."]
     else:
-        lines.append("❌ <b>KREDIT AJRATILISHI MUMKIN EMAS</b>")
-        if cap75 and load <= RAISED_LIMIT:
-            lines.append(f"⚠️ {fmt(cap75)} so'mdan katta summada 75% qo'llanmaydi, chegara 50%.")
-        else:
-            lines.append(f"⚠️ Qarz yuki {r['limit_pct'] * 100:.0f}% dan oshib ketdi.")
+        lines += ["❌ <b>KREDIT AJRATILISHI MUMKIN EMAS</b>", f"⚠️ {refusal(r, turi, ish_joyi)}"]
 
     lines += ["", "──────────────────────────", "📈 <b>Eng ko'pi (qarz yuki &lt; 50%):</b>"]
     names = {"ann": "🔵 Annuitet", "diff": "🟢 Differensial"}
@@ -340,7 +350,7 @@ async def cb_kredit_turi(call: CallbackQuery, state: FSMContext):
             reply_markup=ish_joyi_kb(),
         )
     else:
-        min_s, max_s = 3_000_000, max_cap(turi)
+        min_s, max_s = MIN_SUM, max_cap(turi)
         await state.update_data(min_summa=min_s, max_summa=max_s)
         await state.set_state(ScoringFSM.kredit_summasi)
         await call.message.answer(
@@ -370,7 +380,7 @@ async def cb_ish_joyi(call: CallbackQuery, state: FSMContext):
     await state.update_data(ish_joyi=ish_joyi)
     await call.answer()
 
-    min_s, max_s = 3_000_000, max_cap("ish_haqi", ish_joyi)
+    min_s, max_s = MIN_SUM, max_cap("ish_haqi", ish_joyi)
 
     await state.update_data(
         min_summa=min_s,
@@ -395,7 +405,7 @@ async def get_kredit_summasi(message: Message, state: FSMContext):
         await message.answer(BAD_SUM, reply_markup=cancel_kb())
         return
     data_check = await state.get_data()
-    min_s = data_check.get("min_summa", 3_000_000)
+    min_s = data_check.get("min_summa", MIN_SUM)
     max_s = data_check.get("max_summa", 300_000_000)
     if summa < min_s:
         await message.answer(
@@ -464,7 +474,7 @@ async def get_daromad(message: Message, state: FSMContext):
     if turi == "pensiya":
         oylik = kiritilgan  # Pensiyada to'g'ridan kiritiladi
     else:
-        oylik = kiritilgan * 0.88 / 12
+        oylik = monthly_income(kiritilgan)
 
     await state.update_data(oylik_daromad=oylik, yillik_daromad=kiritilgan)
     await state.set_state(ScoringFSM.mavjud_tolovlar)

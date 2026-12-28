@@ -108,7 +108,7 @@ async def page(request: web.Request) -> web.StreamResponse:
             return _not_found()                     # soxta havola — panel borligi ham bildirilmaydi
         data = _verify(t, "login")
         if not data or data.get("e") != await epoch() or t in _used:
-            return web.Response(status=403, text="Havola eskirgan yoki ishlatilgan. Botda qaytadan /panel yuboring.",
+            return web.Response(status=403, text="Havola eskirgan yoki ishlatilgan. Botda qaytadan /panel yoki /web yuboring.",
                                 headers=SEC_HEADERS)
         now = time.time()
         for k in [k for k, v in _used.items() if v < now]:

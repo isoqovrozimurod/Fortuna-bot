@@ -36,7 +36,7 @@ ALLOWED_UPDATES = ["message", "callback_query", "chat_member", "my_chat_member",
 
 
 def setup_dispatcher() -> Dispatcher:
-    from handlers import (broadcast, commands, download, editor, filial, groups, panel, personal_message,
+    from handlers import (broadcast, commands, download, editor, filial, groups, members, panel, personal_message,
                           products, reklama, scoring, start, subscription, tanlov, vacancy, valyuta)
     from kassa import router as kassa_router
     from konvertatsiya import router as konv_router
@@ -45,8 +45,8 @@ def setup_dispatcher() -> Dispatcher:
     for observer in (dp.message, dp.callback_query):
         observer.middleware(subscription.SubscriptionMiddleware())
         observer.middleware(start.PhoneGateMiddleware())
-    for r in (start.menu_router, commands.router, panel.router, editor.router, subscription.router, groups.router, kassa_router,
-              reklama.router, tanlov.router, start.router, konv_router, products.router, filial.router, valyuta.router,
+    for r in (start.menu_router, commands.router, panel.web_router, panel.router, members.router, editor.router,
+              subscription.router, groups.router, kassa_router, reklama.router, tanlov.router, start.router, konv_router, products.router, filial.router, valyuta.router,
               vacancy.router, broadcast.router, download.router, scoring.router, personal_message.router):
         dp.include_router(r)
     return dp
@@ -54,7 +54,7 @@ def setup_dispatcher() -> Dispatcher:
 
 def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
     """shared=False — shu botning o'z ishlari; shared=True — ikkala botga umumiy ishlar."""
-    from handlers import download, groups, reklama, tanlov
+    from handlers import download, groups, members, reklama, tanlov
     sch = AsyncIOScheduler(timezone=TZ)
     opts = {"misfire_grace_time": 600, "coalesce": True, "max_instances": 1}
     if not shared:
@@ -65,6 +65,7 @@ def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
     for func, cron in reklama.JOBS:
         sch.add_job(func, "cron", args=[bot], **cron, **opts)
     sch.add_job(download.daily_report, "cron", hour=8, minute=0, args=[bot], **opts)
+    sch.add_job(members.daily_members, "cron", hour=8, minute=1, args=[bot], **opts)
     sch.add_job(download.weekly_backup, "cron", hour=7, minute=30, args=[bot], **opts)
     return sch
 

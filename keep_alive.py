@@ -1,5 +1,5 @@
 """Render/Koyeb uchun HTTP server: health-check (servis uxlab qolmasligi uchun)
-va bosh admin web paneli (/panel — faqat bot bergan bir martalik havola bilan ochiladi).
+va web sahifalar: /panel (bosh admin), /web (foydalanuvchilar) — faqat bot bergan bir martalik havola bilan ochiladi.
 """
 import asyncio
 import html
@@ -35,6 +35,11 @@ async def start_server() -> tuple[web.AppRunner, int]:
         certs.setup(app)
     except Exception:  # noqa: BLE001
         logger.exception("Sertifikat sahifasi ulanmadi")
+    try:
+        from web import cabinet
+        cabinet.setup(app)
+    except Exception:  # noqa: BLE001
+        logger.exception("Foydalanuvchi sahifasi ulanmadi")
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

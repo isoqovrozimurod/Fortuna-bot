@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Fortuna Biznes</title>
+<style>
+:root{--bg:#f2f5fa;--card:#fff;--ink:#16202e;--mute:#5a6779;--line:#dbe1ea;--blue:#002fa5;--on:#fff;--soft:#e8edfa;
+--red:#d60000;--ok:#17804a;--okbg:#e4f4eb;--warn:#8a5a00;--warnbg:#fdf1d8;--badbg:#fde8e8}
+@media (prefers-color-scheme:dark){:root{--bg:#10151d;--card:#19202a;--ink:#e8edf5;--mute:#9aa7b8;--line:#2c3643;--blue:#8fb0ff;
+--on:#0d1420;--soft:#222d40;--red:#ff7b7b;--ok:#6fd39c;--okbg:#17301f;--warn:#f0c265;--warnbg:#352a12;--badbg:#3a1c1e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select{font:inherit;color:inherit}
+a{color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+[hidden]{display:none!important}
+header{background:var(--card);border-bottom:1px solid var(--line)}
+.top{max-width:1080px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
+.logo{background:#fff;border-radius:8px;padding:4px;flex:none}.logo img{display:block;height:34px;width:auto}
+.top b{display:block;line-height:1.2}.who{flex:1;min-width:0}
+.who span{color:var(--mute);font-size:14px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shell{max-width:1080px;margin:0 auto}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;gap:6px;overflow-x:auto;padding:10px 16px;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
+nav a{flex:none;text-decoration:none;color:var(--mute);padding:9px 14px;border-radius:10px;font-weight:600;font-size:15px}
+nav a:hover{background:var(--soft)}
+nav a[aria-current]{background:var(--blue);color:var(--on)}
+main{padding:6px 16px 48px;min-width:0}
+h1{font-size:24px;line-height:1.25;margin:10px 0 4px}h2{font-size:18px;margin:0 0 10px}h3{font-size:15px;margin:16px 0 4px}
+.lead{color:var(--mute);margin:0 0 16px;max-width:62ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 14px}
+.list{display:grid;gap:10px}
+.item{display:flex;gap:14px;align-items:center;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);
+border-radius:14px;padding:14px 16px;cursor:pointer}
+.item:hover{border-color:var(--blue)}.item i{font-style:normal;font-size:24px;flex:none}
+.item span{color:var(--mute);font-size:14px;display:block}.item>div{flex:1;min-width:0}.item em{font-style:normal;color:var(--mute)}
+ul{margin:0;padding-left:20px}li{margin:3px 0}
+form{display:grid;gap:14px}
+label{display:grid;gap:5px;font-weight:600;font-size:15px}label small{font-weight:400;color:var(--mute);font-size:14px}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:17px;font-weight:400}
+.btn{border:0;border-radius:10px;background:var(--blue);color:var(--on);font-weight:700;padding:13px 18px;cursor:pointer;
+text-decoration:none;display:inline-block;text-align:center}
+.btn:disabled{opacity:.55;cursor:default}.btn.alt{background:var(--soft);color:var(--blue)}
+.link{border:0;background:none;color:var(--blue);font-weight:600;padding:8px 0;cursor:pointer}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.err{color:var(--red);background:var(--badbg);border-radius:10px;padding:10px 12px;margin:0}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
+.sum div{background:var(--soft);border-radius:12px;padding:12px 14px}.sum span{color:var(--mute);font-size:14px;display:block}
+.sum b{font-size:20px;font-variant-numeric:tabular-nums}
+.seg{display:flex;background:var(--soft);border-radius:10px;padding:4px;margin:0 0 12px}
+.seg button{flex:1;border:0;background:none;padding:9px;border-radius:8px;cursor:pointer;font-weight:600;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--ink)}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+th{color:var(--mute);font-weight:600}th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--card)}
+tr:last-child td{border-bottom:0}.sch tr:last-child td{font-weight:700}.sch td:nth-child(4){font-weight:700}
+dl{margin:0;display:grid;gap:10px}dt{color:var(--mute);font-size:14px}dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.verdict{border-radius:12px;padding:14px 16px;margin:0 0 14px}.verdict b{display:block;font-size:18px}
+.v-ok{background:var(--okbg);color:var(--ok)}.v-extra{background:var(--warnbg);color:var(--warn)}.v-no{background:var(--badbg);color:var(--red)}
+#map{height:min(56vh,520px);border:1px solid var(--line);border-radius:14px;z-index:0;background:var(--soft);font:inherit}
+.pin::before{content:"";position:absolute;inset:0;background:#002fa5;border:3px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:-1px 2px 4px rgba(0,0,0,.4)}
+.pin::after{content:"";position:absolute;left:8px;top:8px;width:8px;height:8px;border-radius:50%;background:#fff}
+#map .leaflet-popup-content-wrapper,#map .leaflet-popup-tip{background:var(--card);color:var(--ink)}#map .leaflet-popup-content{margin:16px;font-size:15px;line-height:1.45}
+#map .br{padding:0;border:0}#map .br h3{padding-right:16px}#map .br p,#map .nums{margin:0}#map a.btn{color:var(--blue)}
+.out{scroll-margin-top:72px}.find{margin:0 0 14px}.find input,.find select{background:var(--card)}
+.reg{background:var(--card);border:1px solid var(--line);border-radius:14px}
+.reg summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:14px}
+.reg summary::-webkit-details-marker{display:none}.reg summary b{flex:1}.reg summary:hover{background:var(--soft)}
+.reg summary::after{content:"";width:8px;height:8px;border:solid var(--mute);border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
+.reg[open] summary::after{transform:translateY(2px) rotate(225deg)}
+.n{background:var(--soft);color:var(--blue);font-weight:700;font-size:14px;border-radius:8px;padding:1px 9px}
+.brs{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr))}
+.br{padding:16px;border-top:1px solid var(--line);display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.br h3{font-size:17px;margin:0}.br p{margin:0;color:var(--mute);font-size:15px}
+.nums{list-style:none;padding:0;width:100%}.nums li{display:flex;justify-content:space-between;gap:12px;margin:0;padding:5px 0}
+.nums span{color:var(--mute);font-size:15px}.nums a,.nums b{font-weight:600;white-space:nowrap}.br .btn{margin-top:auto;padding:9px 14px;font-size:15px}
+.pre{white-space:pre-line;margin:0;overflow-wrap:anywhere}.mute{color:var(--mute);font-size:14px}
+#lock{min-height:70vh;display:grid;place-items:center;text-align:center;padding:24px}
+@media (min-width:860px){.shell{display:grid;grid-template-columns:220px 1fr;align-items:start}
+nav{flex-direction:column;padding:20px 8px 20px 16px}main{padding:12px 16px 60px 20px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}}
+</style>
+</head>
+<body>
+<header hidden><div class="top"><div class="logo"><img src="/web/logo.png" width="49" height="34" alt=""></div>
+<div class="who"><b>Fortuna Biznes</b><span id="who"></span></div><button class="link" id="out">Chiqish</button></div></header>
+<div class="shell" hidden><nav aria-label="Bo'limlar"></nav><main id="main" tabindex="-1"></main></div>
+<div id="lock" hidden><div><h1>Seans tugagan</h1><p class="lead">Botga <b>/web</b> deb yozing, yangi havola keladi.</p></div></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+/* Matn doim textContent orqali qo'yiladi: bazadagi matn sahifa kodiga aylanib qolmaydi */
+function el(tag,props,...kids){const n=document.createElement(tag);
+  for(const[k,v]of Object.entries(props||{})){if(v==null||v===false)continue;
+    if(k.startsWith("on"))n.addEventListener(k.slice(2),v);else if(k==="cls")n.className=v;else n.setAttribute(k,v===true?"":v)}
+  n.append(...kids.flat().filter(x=>x!=null&&x!==false));return n}
+const fmt=n=>String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g," ");
+const main=$("#main");let me={},cache={},turn=0;
+
+function lock(){document.querySelector("header").hidden=true;$(".shell").hidden=true;$("#lock").hidden=false}
+async function api(name,body){
+  let r;try{r=await fetch("/web/api/"+name,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
+  catch{throw new Error("Internet aloqasi yo'q. Qayta urinib ko'ring.")}
+  if(r.status===401){lock();throw new Error("Seans tugagan")}
+  let d;try{d=await r.json()}catch{throw new Error("Server javob bermadi. Birozdan keyin qayta urinib ko'ring.")}
+  if(!r.ok)throw new Error(d.error||"Xato yuz berdi");return d}
+const once=async name=>cache[name]||(cache[name]=await api(name));
+
+/* ── Umumiy qismlar ── */
+function money(name,ph,extra){const i=el("input",{name,inputmode:"numeric",autocomplete:"off",placeholder:ph,required:true,...extra});
+  i.addEventListener("input",()=>{const end=i.value.length-i.selectionStart,d=i.value.replace(/\D/g,"").replace(/^0+(?=\d)/,"");
+    i.value=d.replace(/\B(?=(\d{3})+$)/g," ");const p=Math.max(i.value.length-end,0);i.setSelectionRange(p,p)});return i}
+const field=(title,hint,input)=>el("label",{},title,hint&&el("small",{},hint),input);
+const select=(name,opts)=>el("select",{name},opts.map(([v,t])=>el("option",{value:v},t)));
+function calcForm(fields,button,send,show){
+  const err=el("p",{cls:"err",role:"alert",hidden:true}),out=el("div",{cls:"out","aria-live":"polite"}),btn=el("button",{cls:"btn"},button);
+  const form=el("form",{novalidate:true,onsubmit:async e=>{e.preventDefault();err.hidden=true;btn.disabled=true;
+    try{const r=await send(Object.fromEntries(new FormData(form)));out.replaceChildren(...show(r));out.scrollIntoView({behavior:"smooth",block:"start"})}
+    catch(x){err.textContent=x.message;err.hidden=false}finally{btn.disabled=false}}},...fields,err,btn);
+  return[el("div",{cls:"card"},form),out]}
+const HEAD=["Sana","Foizlar","Asosiy qarz","Oylik to'lov","Qoldiq summa"];
+function table(head,rows,cls){return el("div",{cls:"scroll",tabindex:"0"},el("table",{cls},el("thead",{},el("tr",{},head.map(h=>el("th",{scope:"col"},h)))),
+  el("tbody",{},rows.map(r=>el("tr",{},r.map(c=>el("td",{},c)))))))}
+function schedule(r){
+  const box=el("div"),names={ann:"Annuitet",diff:"Differensial"},btn={};
+  const pick=k=>{for(const x in btn)btn[x].setAttribute("aria-pressed",x===k);box.replaceChildren(table(HEAD,r[k],"sch"))};
+  const seg=el("div",{cls:"seg",role:"group","aria-label":"Jadval turi"},Object.keys(names).map(k=>btn[k]=el("button",{type:"button",onclick:()=>pick(k)},names[k])));
+  const pay=k=>r[k][Math.min(k==="ann"?2:1,r[k].length-2)][3];
+  pick("ann");
+  return[el("div",{cls:"card"},el("h2",{},r.title),el("div",{cls:"sum"},el("div",{},el("span",{},"Annuitet, har oy"),el("b",{},pay("ann"))),
+    el("div",{},el("span",{},"Differensial, 1-oy"),el("b",{},pay("diff")))),seg,box,
+    el("p",{cls:"mute"},"Annuitetda har oy bir xil summa to'lanadi, differensialda to'lov oydan oyga kamayadi."))]}
+const phones=t=>el("p",{cls:"pre"},t);
+
+/* ── Bo'limlar ── */
+async function credits(key){
+  const d=await once("products");
+  if(!key)return[el("h1",{},"Kredit turlari"),el("p",{cls:"lead"},"Turini tanlang: shartlari, hujjatlari va hisob-kitobi ochiladi."),
+    el("div",{cls:"list"},d.rows.map(p=>el("button",{cls:"item",onclick:()=>location.hash="kredit/"+p.key},el("i",{"aria-hidden":"true"},p.emoji||"💳"),
+      el("div",{},el("b",{},p.title),el("span",{},p.audience)),el("em",{"aria-hidden":"true"},"›"))))];
+  const p=d.rows.find(x=>x.key===key);if(!p){location.hash="kredit";return[]}
+  const out=[el("button",{cls:"link",onclick:()=>location.hash="kredit"},"‹ Barcha kredit turlari"),el("h1",{},p.heading),
+    el("div",{cls:"two"},el("div",{cls:"card"},el("h2",{},"Shartlar"),el("ul",{},p.conditions.map(c=>el("li",{},c)))),
+      el("div",{cls:"card"},el("h2",{},"Kerakli hujjatlar"),el("ul",{},p.documents.map(c=>el("li",{},c)))))];
+  if(p.calc){const f=[];
+    if(p.car_year)f.push(field("Avtomobil yili","2000 – "+new Date().getFullYear(),el("input",{name:"year",inputmode:"numeric",maxlength:"4",autocomplete:"off"})));
+    f.push(field("Kredit summasi, so'm",(p.min_amount?fmt(p.min_amount)+" – ":"")+fmt(p.max_amount)+(p.min_amount?"":" gacha"),money("amount",fmt(p.max_amount))));
+    if(p.min_months!==p.max_months)f.push(field("Muddat, oy",p.min_months+" – "+p.max_months,el("input",{name:"months",inputmode:"numeric",maxlength:"3",autocomplete:"off",value:p.max_months})));
+    else f.push(el("p",{cls:"mute"},"Muddat: "+p.max_months+" oy"));
+    out.push(el("h2",{},"To'lovni hisoblash"),...calcForm(f,"Hisoblash",v=>api("calc",{...v,key}),schedule))}
+  out.push(el("div",{cls:"card"},el("h2",{},"Savol bormi?"),phones([d.call_center,d.phones].filter(Boolean).join("\n"))));return out}
+
+async function free(){
+  const inv=await api("invite"),left=el("p",{cls:"lead"});
+  const say=n=>left.textContent=inv.admin?"Hisoblashlar soni cheklanmagan.":n==null?"":n>0?"Qolgan hisoblash: "+n+" ta. Bot bilan bitta hisobda.":"Imkoniyatlar tugadi. \"Do'stga taklif\" bo'limidagi havola orqali yangisini oling.";
+  say(inv.left);
+  return[el("h1",{},"Kredit kalkulyatori"),left,...calcForm([field("Summa, so'm","100 000 – 1 000 000 000",money("amount","10 000 000")),
+    field("Muddat, oy","1 – 360",el("input",{name:"months",inputmode:"numeric",maxlength:"3",autocomplete:"off",placeholder:"12"})),
+    field("Yillik foiz, %","O'zingizga aytilgan foizni kiriting",el("input",{name:"rate",inputmode:"decimal",maxlength:"6",autocomplete:"off",placeholder:"20"}))],
+    "Hisoblash",v=>api("free",v),r=>{if(!inv.admin)say(r.left);return schedule(r)})]}
+
+async function scoring(){
+  const d=await once("scoring"),box=el("div"),types=select("type",d.rows.map(r=>[r.key,r.title]));
+  const draw=()=>{const t=d.rows.find(r=>r.key===types.value),salary=t.key==="ish_haqi",hint=el("small"),
+      job=select("job",[["budjet","Budjet tashkiloti"],["xususiy","Xususiy tashkilot"]]);
+    const lim=()=>hint.textContent=fmt(d.min)+" – "+fmt(t.max[salary?job.value:""]);job.onchange=lim;lim();
+    const f=[salary&&field("Ish joyi","",job),el("label",{},"Mijoz so'ragan summa, so'm",hint,money("amount","10 000 000")),
+      field("Muddat","",select("months",t.terms.map(m=>[m,m+" oy"]))),
+      field(t.key==="pensiya"?"Oxirgi pensiya summasi, so'm":"Yillik daromadi, so'm","",money("income",t.key==="pensiya"?"2 000 000":"60 000 000")),
+      field("Boshqa kreditlarga oylik to'lovi, so'm","Yo'q bo'lsa 0",money("payments","0",{value:"0"}))].filter(Boolean);
+    box.replaceChildren(el("div",{cls:"card"},el("p",{cls:"pre mute"},t.rule)),...calcForm(f,"Qarz yukini hisoblash",v=>api("scoring",{...v,type:t.key}),verdict))};
+  types.onchange=draw;draw();
+  return[el("h1",{},"Scoring"),el("p",{cls:"lead"},"Mijozning qarz yuki va unga berish mumkin bo'lgan eng katta summa."),el("div",{cls:"card"},field("Kredit turi","",types)),box]}
+function verdict(r){
+  const v={ok:["v-ok","Kredit ajratilishi mumkin",""],extra:["v-extra","Qo'shimcha daromad bilan mumkin","Oyiga yana "+fmt(r.extra)+" so'm daromad tasdiqlansa, so'ralgan summa beriladi."],
+    no:["v-no","Kredit ajratilishi mumkin emas",r.reason]}[r.status];
+  const out=[el("div",{cls:"verdict "+v[0]},el("b",{},v[1]),v[2]),
+    el("div",{cls:"sum"},[["Qarz yuki",String(r.load).replace(".",",")+"%"],["Oylik daromad",fmt(r.income)],["Annuitet to'lov",fmt(r.ann)],["Differensial, 1-oy",fmt(r.diff)]]
+      .map(([a,b])=>el("div",{},el("span",{},a),el("b",{},b)))),
+    el("div",{cls:"card"},el("h2",{},"Eng katta summa (50% gacha)"),table(["Muddat","Annuitet","Differensial"],r.base.map(x=>[x.term+" oy",fmt(x.ann),fmt(x.diff)])))];
+  const c=x=>x?fmt(x[0])+" (+"+fmt(x[1])+")":"—";
+  if(r.raised.length)out.push(el("div",{cls:"card"},el("h2",{},"Qo'shimcha daromad bilan (75% gacha)"),
+    table(["Muddat","Annuitet","Differensial"],r.raised.map(x=>[x.term+" oy",c(x.ann),c(x.diff)])),el("p",{cls:"mute"},"Qavsda: oyiga kerakli qo'shimcha daromad, so'm.")));
+  return out}
+
+const PHONES={reception:"Qabulxona",credit_dept:"Kredit bo'limi",collection_dept:"Undiruv",accounting:"Buxgalteriya",office_phone:"Ofis",manager_phone:"Boshqaruvchi"};
+const tel=v=>{const d=v.replace(/\D/g,"");return d.length===9?"+998"+d:d.length===12?"+"+d:""};
+function branch(b){
+  const nums=Object.keys(PHONES).filter(k=>b[k]).map(k=>{const t=tel(b[k]);
+    return el("li",{},el("span",{},PHONES[k]),t?el("a",{href:"tel:"+t},b[k]):el("b",{},b[k]))});
+  if(b.internal_number)nums.push(el("li",{},el("span",{},"Ichki raqam"),el("b",{},b.internal_number)));
+  return el("article",{cls:"br"},el("h3",{},b.name),b.address&&el("p",{},b.address),b.manager&&el("p",{},"Boshqaruvchi: "+b.manager),
+    b.responsible&&el("p",{},"Mas'ul: "+b.responsible),el("ul",{cls:"nums"},nums),
+    (b.lat!=null||b.map)&&el("a",{cls:"btn alt",href:b.lat!=null?"https://www.google.com/maps/dir/?api=1&destination="+b.lat+","+b.lng:b.map,
+      target:"_blank",rel:"noopener noreferrer"},"Yo'l ko'rsatish"))}
+let leaf;   /* Xarita kutubxonasi faqat "Xarita" bosilganda yuklanadi */
+const loadLeaflet=()=>leaf||(leaf=new Promise((ok,no)=>{const js=el("script",{src:"/web/leaflet.js"});js.onload=ok;
+  js.onerror=()=>{leaf=null;no(new Error("Xarita yuklanmadi. Qayta urinib ko'ring."))};
+  document.head.append(el("link",{rel:"stylesheet",href:"/web/leaflet.css"}),js)}));
+function drawMap(box,rows){
+  const m=L.map(box,{scrollWheelZoom:false,zoomSnap:.25,zoomControl:false}),pts=rows.filter(b=>b.lat!=null);
+  m.attributionControl.setPrefix(false);L.control.zoom({position:"bottomleft",zoomInTitle:"Yaqinlashtirish",zoomOutTitle:"Uzoqlashtirish"}).addTo(m);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(m);
+  for(const b of pts)L.marker([b.lat,b.lng],{title:b.name,alt:b.name,icon:L.divIcon({className:"pin",iconSize:[24,24],iconAnchor:[12,28],popupAnchor:[0,-26]})})
+    .addTo(m).bindPopup(()=>branch(b),{maxWidth:290,minWidth:230});
+  m.show=list=>m.fitBounds(L.latLngBounds(list.map(b=>[b.lat,b.lng])),{paddingTopLeft:[16,34],paddingBottomRight:[16,14],maxZoom:13});
+  m.show(pts);return m}
+async function branches(){
+  const d=await once("branches"),box=el("div",{cls:"list"}),q=el("input",{type:"search",placeholder:"Filial, tuman yoki viloyat","aria-label":"Filial qidirish"});
+  /* Bazada ayrim nomlar kirill harfi bilan boshlangan (А, О...): qidiruvda farqi bilinmasin */
+  const cyr={"а":"a","о":"o","е":"e","с":"c","р":"p","х":"x","у":"y"},norm=t=>t.toLowerCase().replace(/[ʻʼ‘’`]/g,"'").replace(/[аоесрху]/g,c=>cyr[c]);
+  const draw=()=>{const t=norm(q.value.trim()),rows=d.rows.filter(b=>norm([b.name,b.region,b.address].join(" ")).includes(t)),by=new Map();
+    rows.forEach(b=>{const r=b.region||"Boshqa",k=norm(r);by.has(k)||by.set(k,[r,[]]);by.get(k)[1].push(b)});
+    box.replaceChildren(...(rows.length?[...by.values()].map(([r,list])=>el("details",{cls:"reg",open:!!t},
+      el("summary",{},el("b",{},r),el("span",{cls:"n"},String(list.length))),el("div",{cls:"brs"},list.map(branch)))):[el("p",{cls:"mute"},"Bunday filial topilmadi.")]))};
+  q.oninput=draw;draw();const t=tel(d.call_center),list=el("div",{},el("div",{cls:"find"},q),box),mapBox=el("div",{id:"map"}),note=el("p",{cls:"mute"}),
+    regs=new Map(),pick=el("select",{"aria-label":"Viloyat"},el("option",{value:""},"Barcha viloyatlar")),mapWrap=el("div",{hidden:true},el("div",{cls:"find"},pick),mapBox,note),none=d.rows.filter(b=>b.lat==null).map(b=>b.name),tabs={};let map;
+  d.rows.filter(b=>b.lat!=null).forEach(b=>{const k=norm(b.region||"Boshqa");regs.has(k)||regs.set(k,[b.region||"Boshqa",[]]);regs.get(k)[1].push(b)});
+  pick.append(...[...regs].map(([k,[r,l]])=>el("option",{value:k},r+" ("+l.length+")")));
+  pick.onchange=()=>{if(map){map.closePopup();map.show(pick.value?regs.get(pick.value)[1]:[...regs.values()].flatMap(x=>x[1]))}};
+  const view=async v=>{for(const k in tabs)tabs[k].setAttribute("aria-pressed",k===v);list.hidden=v!=="list";mapWrap.hidden=v!=="map";
+    if(v!=="map")return;if(map)return map.invalidateSize();
+    try{await loadLeaflet();if(!map&&mapBox.isConnected&&!mapWrap.hidden)map=drawMap(mapBox,d.rows);
+      note.textContent="Nuqtani bosing: manzil, raqamlar va yo'l chiqadi."+(none.length?" Xaritada hali yo'q: "+none.join(", ")+".":"")}catch(e){note.textContent=e.message}};
+  tabs.list=el("button",{type:"button","aria-pressed":"true",onclick:()=>view("list")},"Ro'yxat");tabs.map=el("button",{type:"button","aria-pressed":"false",onclick:()=>view("map")},"Xarita");
+  return[el("h1",{},"Filiallar"),el("p",{cls:"lead"},"Jami "+d.rows.length+" ta. Yagona raqam: ",t?el("a",{href:"tel:"+t},d.call_center):d.call_center),
+    el("div",{cls:"seg",role:"group","aria-label":"Ko'rinish"},tabs.list,tabs.map),list,mapWrap]}
+
+async function rates(){const d=await api("rates");
+  return[el("h1",{},"Dollar kursi"),el("p",{cls:"lead"},d.date+". Manba: aniq.uz"),d.rows.length?el("div",{cls:"card"},
+    table(["Bank","Sotib olish","Sotish"],d.rows.map(r=>[r.bank,fmt(r.buy),fmt(r.sell)]))):el("p",{cls:"mute"},"Kurslar hozircha topilmadi.")]}
+
+async function invite(){const d=await api("invite"),done=el("span",{cls:"mute",role:"status"});
+  return[el("h1",{},"Do'stga taklif"),el("p",{cls:"lead"},d.admin?"Sizda hisoblashlar cheklanmagan.":"Havolangiz orqali botga kelgan har bir yangi odam uchun +"+d.per_ref+" hisoblash, har "+d.step+" kishida yana +"+d.step_bonus+"."),
+    el("div",{cls:"sum"},el("div",{},el("span",{},"Taklif qilganlaringiz"),el("b",{},String(d.invited))),
+      !d.admin&&d.left!=null&&el("div",{},el("span",{},"Qolgan hisoblash"),el("b",{},String(d.left)))),
+    el("div",{cls:"card"},el("p",{cls:"pre"},d.link),el("div",{cls:"row"},el("a",{cls:"btn",href:d.share,target:"_blank",rel:"noopener noreferrer"},"Telegramda ulashish"),
+      el("button",{cls:"btn alt",onclick:async()=>{try{await navigator.clipboard.writeText(d.link);done.textContent="Nusxalandi"}catch{done.textContent="Havolani bosib turib nusxalang"}}},"Nusxalash")),done)]}
+
+async function contact(){const d=await once("contact"),L=[["call_center","Yagona raqam"],["phones","Telefonlar"],["address","Manzil"],["landmark","Mo'ljal"],["work_hours","Ish vaqti"],["telegram","Telegram"]];
+  return[el("h1",{},"Bog'lanish"),el("div",{cls:"card"},el("dl",{},L.filter(([k])=>d[k]).map(([k,t])=>el("div",{},el("dt",{},t),el("dd",{},d[k]))))),
+    d.map&&el("a",{cls:"btn",href:d.map,target:"_blank",rel:"noopener noreferrer"},"Ofisni xaritada ochish")]}
+
+async function vacancies(){const d=await api("vacancies");
+  return[el("h1",{},"Vakansiyalar"),...(d.rows.length?d.rows.map(v=>el("div",{cls:"card"},el("p",{cls:"pre"},v.text||"Batafsil botda: /vacancy"),v.photo&&el("p",{cls:"mute"},"Rasmi botda: /vacancy")))
+    :[el("p",{cls:"lead"},"Hozircha bo'sh ish o'rni yo'q.")])]}
+
+/* ── Yo'naltirish ── */
+const PAGES={kredit:["Kredit turlari",credits],kalkulyator:["Kalkulyator",free],scoring:["Scoring",scoring,true],filiallar:["Filiallar",branches],
+  kurs:["Dollar kursi",rates],taklif:["Do'stga taklif",invite],aloqa:["Bog'lanish",contact],vakansiya:["Vakansiyalar",vacancies]};
+async function route(){
+  const[name,arg]=location.hash.slice(1).split("/"),key=PAGES[name]&&(!PAGES[name][2]||me.staff)?name:"kredit",mine=++turn;
+  document.querySelectorAll("nav a").forEach(a=>{const on=a.hash==="#"+key;on?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current");
+    if(on)a.scrollIntoView({block:"nearest",inline:"center"})});
+  main.replaceChildren(el("p",{cls:"mute"},"Yuklanmoqda…"));
+  let kids;try{kids=await PAGES[key][1](arg)}catch(e){kids=[el("p",{cls:"err",role:"alert"},e.message),el("button",{cls:"btn alt",onclick:route},"Qayta urinish")]}
+  if(mine===turn){main.replaceChildren(...kids.filter(Boolean));scrollTo(0,0)}}
+(async()=>{try{me=await api("me")}catch(e){if($("#lock").hidden){$(".shell").hidden=false;main.replaceChildren(el("p",{cls:"err"},e.message))}return}
+  $("#who").textContent=[me.name,me.role].filter(Boolean).join(" · ");
+  $("nav").append(...Object.entries(PAGES).filter(([,p])=>!p[2]||me.staff).map(([k,p])=>el("a",{href:"#"+k},p[0])));
+  $("#out").onclick=async()=>{try{await api("logout",{})}catch{}lock();$("#lock h1").textContent="Sahifadan chiqdingiz"};
+  document.querySelector("header").hidden=false;$(".shell").hidden=false;addEventListener("hashchange",route);route()})();
+</script>
+</body>
+</html>

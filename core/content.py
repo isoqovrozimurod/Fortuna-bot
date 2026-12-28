@@ -158,7 +158,7 @@ def has_calculator(p: dict) -> bool:
     return bool(p.get("rate") and p.get("max_amount") and p.get("max_months"))
 
 
-async def product_card(p: dict) -> str:
+def conditions(p: dict) -> list[str]:
     conds = _lines(p.get("conditions"))
     if p.get("grace_days"):
         conds.append(f"Dastlabki {p['grace_days']} kun foizsiz")
@@ -166,9 +166,17 @@ async def product_card(p: dict) -> str:
         conds.append(f"Kredit muddati: {month_range(p.get('min_months'), p.get('max_months'))}")
     if money_range(p.get("min_amount"), p.get("max_amount")):
         conds.append(f"Kredit summasi: {money_range(p.get('min_amount'), p.get('max_amount'))}")
+    return conds
+
+
+def documents(p: dict) -> list[str]:
+    return _lines(p.get("documents"))
+
+
+async def product_card(p: dict) -> str:
     out = [f"{p['emoji']} <b>{p.get('heading') or p['title']}:</b>", ""]
-    out += [f"– {c}" for c in conds]
-    docs = _lines(p.get("documents"))
+    out += [f"– {c}" for c in conditions(p)]
+    docs = documents(p)
     if docs:
         out += ["", "📋 <b>Talab qilinadigan hujjatlar:</b>"] + [f"  • {d}" for d in docs]
     out += ["", "<b>Murojaat uchun:</b>", f"📲 Call-markaz: <b>{await get('call_center')}</b>", "",

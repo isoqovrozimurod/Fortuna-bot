@@ -26,6 +26,8 @@ create table if not exists public.bot_user_bots (
   last_seen   timestamptz not null default now(),
   primary key (user_id, bot)
 );
+-- Chiqib ketgan (botni to'xtatgan) vaqti: kunlik "kim qo'shildi, kim chiqib ketdi" xabari uchun
+alter table public.bot_user_bots add column if not exists left_at timestamptz;
 create index if not exists bot_user_bots_bot_idx on public.bot_user_bots (bot, status);
 
 -- ── Xodimlar / sub-adminlar (eski "sub_adminlar" varag'i) ──────────────────

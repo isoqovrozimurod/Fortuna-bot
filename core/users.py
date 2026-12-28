@@ -88,14 +88,14 @@ async def active_ids(bot: str | None = None) -> list[int]:
 
 
 async def set_status(changes: dict[int, str], bot: str | None = None) -> None:
-    """Ommaviy xabardan keyin holatlarni yangilaydi: {user_id: 'Faol'|'Bloklagan'}."""
+    """Holatni yangilaydi: {user_id: 'Faol'|'Bloklagan'}. Chiqib ketgan vaqti (left_at) ham yoziladi."""
     b = bot or runtime.bot_username
     for status in ("Faol", "Bloklagan"):
         ids = [str(u) for u, s in changes.items() if s == status]
         for i in range(0, len(ids), 200):
             chunk = ",".join(ids[i:i + 200])
-            await db.update("bot_user_bots", {"status": status}, bot=f"eq.{b}",
-                            user_id=f"in.({chunk})")
+            await db.update("bot_user_bots", {"status": status, "left_at": _now() if status == "Bloklagan" else None},
+                            bot=f"eq.{b}", user_id=f"in.({chunk})")
 
 
 async def all_users() -> list[dict]:

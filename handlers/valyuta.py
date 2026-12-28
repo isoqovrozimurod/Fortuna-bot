@@ -242,9 +242,25 @@ _cache: dict = {"slot": None, "file_id": None}
 UPDATE_HOUR = 9
 
 
+_banks: dict = {"slot": None, "rows": []}
+
+
 def _slot(now: datetime.datetime) -> tuple[datetime.date, bool]:
     """Kesh kaliti (Toshkent vaqti): 09:00 gacha olingan eski kurs kun bo'yi ko'rsatilib qolmasin."""
     return now.date(), now.hour >= UPDATE_HOUR
+
+
+async def load_banks() -> list[tuple[str, int, int]]:
+    """Banklar kurslari (bot va web sahifa uchun umumiy kesh); sayt ochilmasa xato ko'taradi."""
+    slot = _slot(datetime.datetime.now(TZ))
+    if _banks["slot"] != slot:
+        async with aiohttp.ClientSession(headers={"User-Agent": "Mozilla/5.0"}) as sess:
+            async with sess.get(ANIQ_URL, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                rows = _parse_banks(await resp.text())
+        if not rows:
+            return []                       # keshlanmaydi: keyingi so'rovda qayta olinadi
+        _banks.update(slot=slot, rows=rows)
+    return _banks["rows"]
 
 
 @router.message(Command("valyuta"))
@@ -264,11 +280,7 @@ async def valyuta_handler(msg: types.Message):
     wait_msg = await msg.answer("⏳ Kurslar yuklanmoqda...")
 
     try:
-        headers = {"User-Agent": "Mozilla/5.0"}
-        timeout = aiohttp.ClientTimeout(total=15)
-        async with aiohttp.ClientSession(headers=headers) as sess:
-            async with sess.get(ANIQ_URL, timeout=timeout) as resp:
-                html = await resp.text()
+        banks = await load_banks()
     except Exception as e:
         logger.error(f"aniq.uz dan kurs olishda xato: {e}")
         with contextlib.suppress(Exception):
@@ -277,8 +289,6 @@ async def valyuta_handler(msg: types.Message):
                 "Iltimos, birozdan so'ng qayta urinib ko'ring."
             )
         return
-
-    banks = _parse_banks(html)
 
     if not banks:
         logger.warning("aniq.uz: banklar ro'yxati bo'sh (sayt tuzilishi o'zgargan bo'lishi mumkin)")

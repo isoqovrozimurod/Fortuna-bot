@@ -309,10 +309,140 @@ def test_not_in_any_menu():
     assert "panel" in names and "web" not in names
 
 
-# ── Kurs keshi ────────────────────────────────────────────────────────────
-def test_rates_cached_together(monkeypatch):
-    monkeypatch.setattr(valyuta, "_banks", {"slot": valyuta._slot(datetime.now(valyuta.TZ)), "rows": [("Bank", 1, 2)]})
-    assert asyncio.run(valyuta.load_banks()) == [("Bank", 1, 2)]
+# ── Kurs: umumiy baza ─────────────────────────────────────────────────────
+class Rates:
+    """Soxta aniq.uz va bot_kv; `down` — sayt javob bermaydi."""
+    def __init__(self, mp):
+        self.kv, self.down, self.asked, self.mp = {}, False, 0, mp
+        self.page = "<table><tr><td>1</td><td>Agrobank</td><td>12 140 so'm</td><td>12 260 so'm</td></tr></table>"
+        me = self
+
+        class Resp:
+            async def __aenter__(self):
+                me.asked += 1
+                if me.down:
+                    raise TimeoutError
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            def raise_for_status(self):
+                pass
+
+            async def text(self):
+                return me.page
+
+        class Session:
+            def __init__(self, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            def get(self, *a, **kw):
+                return Resp()
+
+        async def kv_get(key, default=None):
+            return json.loads(json.dumps(me.kv.get(key, default)))
+
+        async def kv_set(key, value):
+            me.kv[key] = value
+        mp.setattr(valyuta.aiohttp, "ClientSession", Session)
+        mp.setattr(valyuta, "kv_get", kv_get)
+        mp.setattr(valyuta, "kv_set", kv_set)
+        self.restart()
+
+    def restart(self):
+        """Boshqa servis (yoki qayta ishga tushish): xotira bo'sh, baza o'sha."""
+        self.mp.setattr(valyuta, "_banks", {"slot": None, "rows": [], "at": 0.0})
+        self.mp.setattr(valyuta, "_failed", {"at": None})
+
+    def load(self):
+        return asyncio.run(valyuta.load_rates())
+
+
+ROWS = [("Agrobank", 12140, 12260)]
+
+
+@pytest.fixture
+def rates(monkeypatch):
+    return Rates(monkeypatch)
+
+
+def test_rates_shared_between_services(rates):
+    today = datetime.now(valyuta.TZ).date()
+    assert rates.load() == (today, ROWS, False) and rates.asked == 1
+    rates.load()
+    assert rates.asked == 1                                     # xotiradan
+    rates.restart()
+    rates.down = True                                           # ikkinchi servisga sayt yopiq
+    assert rates.load() == (today, ROWS, False) and rates.asked == 1
+
+
+def test_rates_old_when_site_down(rates):
+    rates.kv[valyuta.KEY] = {"date": "2026-12-01", "fresh": True, "rows": [["Agrobank", 1, 2]]}
+    rates.down = True
+    assert rates.load() == (date(2026, 12, 1), [("Agrobank", 1, 2)], True)
+    assert rates.load()[2] and rates.asked == 1                 # darhol qayta kutilmaydi
+    valyuta._failed["at"] -= valyuta.PAUSE
+    rates.down = False
+    assert rates.load()[1:] == (ROWS, False)                    # sayt ochildi: yangisi
+    assert rates.kv[valyuta.KEY]["rows"] == ROWS
+
+
+def test_rates_nothing_anywhere(rates):
+    rates.down = True
+    with pytest.raises(TimeoutError):
+        rates.load()
+    with pytest.raises(RuntimeError):
+        rates.load()
+    rates.kv[valyuta.KEY] = {"buzuq": 1}
+    with pytest.raises(RuntimeError):
+        rates.load()
+    asyncio.run(valyuta.refresh_job())                          # umumiy ish xato bilan to'xtamaydi
+    rates.down, rates.page = False, "<html>boshqa sahifa</html>"
+    asyncio.run(valyuta.refresh_job())
+    assert rates.kv[valyuta.KEY] == {"buzuq": 1}                # bo'sh ro'yxat bazaga yozilmaydi
+
+
+def test_rates_page_and_command(w, rates):
+    rates.kv[valyuta.KEY] = {"date": "2026-12-01", "fresh": True, "rows": [["Agrobank", 1, 2]]}
+    rates.down = True
+
+    async def go(c):
+        h = await w.enter(c, USER)
+        assert await (await c.get("/web/api/rates", headers=h)).json() == {
+            "date": "01.12.2026", "old": True, "rows": [{"bank": "Agrobank", "buy": 1, "sell": 2}]}
+    w.run(go)
+    sent = []
+
+    class Msg:
+        async def answer(self, *a, **kw):
+            return self
+
+        async def answer_photo(self, photo, caption=None):
+            sent.append((photo, caption))
+            return type("M", (), {"photo": [type("P", (), {"file_id": "tayyor"})]})
+
+        async def delete(self):
+            pass
+    valyuta._cache.update(key=None, file_id=None)
+    asyncio.run(valyuta.valyuta_handler(Msg()))
+    asyncio.run(valyuta.valyuta_handler(Msg()))
+    assert "01.12.2026 holatiga" in sent[0][1] and sent[1] == ("tayyor", sent[0][1])
+    rates.down, valyuta._failed["at"] = False, None
+    asyncio.run(valyuta.valyuta_handler(Msg()))
+    assert sent[2][0] != "tayyor" and sent[2][1] is None        # yangi kurs: yangi rasm, ogohlantirishsiz
+
+
+def test_rates_job_is_shared():
+    import main
+    names = lambda shared: [j.name for j in main.build_scheduler(None, shared).get_jobs()]  # noqa: E731
+    assert "refresh_job" in names(True) and "refresh_job" not in names(False)
 
 
 # ── Kelgan-ketganlar ──────────────────────────────────────────────────────

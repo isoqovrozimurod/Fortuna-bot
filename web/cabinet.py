@@ -252,11 +252,10 @@ async def contact(request: web.Request, uid: int) -> dict:
 async def rates(request: web.Request, uid: int) -> dict:
     from handlers import valyuta
     try:
-        banks = await valyuta.load_banks()
-    except Exception as e:  # noqa: BLE001 — boshqa sayt ishlamayapti
-        logger.error("aniq.uz dan kurs olishda xato: %s", e)
+        day, banks, old = await valyuta.load_rates()
+    except Exception:  # noqa: BLE001 — sababi load_rates jurnalida
         raise ValueError("Kurslarni hozir olib bo'lmadi. Birozdan keyin qayta urinib ko'ring") from None
-    return {"date": f"{datetime.now(TZ):%d.%m.%Y}", "rows": [{"bank": n, "buy": b, "sell": s} for n, b, s in banks]}
+    return {"date": f"{day:%d.%m.%Y}", "old": old, "rows": [{"bank": n, "buy": b, "sell": s} for n, b, s in banks]}
 
 
 @api()

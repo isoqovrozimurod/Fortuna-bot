@@ -54,7 +54,7 @@ def setup_dispatcher() -> Dispatcher:
 
 def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
     """shared=False — shu botning o'z ishlari; shared=True — ikkala botga umumiy ishlar."""
-    from handlers import download, groups, members, reklama, tanlov
+    from handlers import download, groups, members, reklama, tanlov, valyuta
     sch = AsyncIOScheduler(timezone=TZ)
     opts = {"misfire_grace_time": 600, "coalesce": True, "max_instances": 1}
     if not shared:
@@ -66,6 +66,7 @@ def build_scheduler(bot: Bot, shared: bool) -> AsyncIOScheduler:
         sch.add_job(func, "cron", args=[bot], **cron, **opts)
     sch.add_job(download.daily_report, "cron", hour=8, minute=0, args=[bot], **opts)
     sch.add_job(members.daily_members, "cron", hour=8, minute=1, args=[bot], **opts)
+    sch.add_job(valyuta.refresh_job, "cron", hour="9-12", minute=5, args=[bot], **opts)      # ochilmasa, keyingi soatda yana
     sch.add_job(download.weekly_backup, "cron", hour=7, minute=30, args=[bot], **opts)
     return sch
 

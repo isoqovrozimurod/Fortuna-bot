@@ -13,6 +13,7 @@ import datetime
 import io
 import logging
 import re
+import time
 from functools import partial
 from html.parser import HTMLParser
 
@@ -24,6 +25,7 @@ from aiogram.filters import Command
 from aiogram.types import BufferedInputFile
 
 from core.config import TZ
+from core.db import kv_get, kv_set
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -233,16 +235,19 @@ async def _draw_table(banks, today: str) -> BufferedInputFile:
     return BufferedInputFile(data, filename="valyuta.png")
 
 
-# ── Kesh ───────────────────────────────────────────────────────────────
-# Kurslar kuniga bir marta (09:00 dan keyin) yangilanadi — shuning uchun
-# tayyor rasmni kun davomida qayta ishlatamiz. Bu ham aniq.uz ga
-# keraksiz so'rovlarni, ham qayta chizishni oldini oladi.
+# ── Kurslarni olish va saqlash ─────────────────────────────────────────
+# aniq.uz ba'zan serverlardan birining so'roviga javob bermaydi. Shuning uchun
+# olingan kurs umumiy bazaga (bot_kv) yoziladi: ikkala bot ham, web sahifa ham
+# o'shani o'qiydi, sayt ochilmasa oxirgi kurs o'z sanasi bilan ko'rsatiladi.
 
-_cache: dict = {"slot": None, "file_id": None}
 UPDATE_HOUR = 9
+KEY = "usd_rates"
+MEMORY = 600            # s: xotiradagi nusxa shuncha vaqt ishlatiladi
+PAUSE = 120             # s: sayt ochilmagach, shuncha vaqt qayta urinilmaydi (har kim kutib qolmasin)
 
-
-_banks: dict = {"slot": None, "rows": []}
+_banks: dict = {"slot": None, "rows": [], "at": 0.0}
+_failed: dict = {"at": None}
+_cache: dict = {"key": None, "file_id": None}       # tayyor rasm: kurs o'zgarmaguncha qayta chizilmaydi
 
 
 def _slot(now: datetime.datetime) -> tuple[datetime.date, bool]:
@@ -250,58 +255,100 @@ def _slot(now: datetime.datetime) -> tuple[datetime.date, bool]:
     return now.date(), now.hour >= UPDATE_HOUR
 
 
-async def load_banks() -> list[tuple[str, int, int]]:
-    """Banklar kurslari (bot va web sahifa uchun umumiy kesh); sayt ochilmasa xato ko'taradi."""
+def _remember(slot, rows) -> None:
+    _banks.update(slot=slot, rows=rows, at=time.monotonic())
+
+
+async def _saved() -> tuple[tuple[datetime.date, bool], list] | None:
+    """Bazadagi oxirgi kurs: (kaliti, qatorlar)."""
+    raw = await kv_get(KEY)
+    try:
+        return (datetime.date.fromisoformat(raw["date"]), bool(raw["fresh"])), [(str(n), int(b), int(s)) for n, b, s in raw["rows"]]
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+async def refresh() -> list[tuple[str, int, int]]:
+    """Kursni saytdan oladi va umumiy bazaga yozadi; olinmasa xato ko'taradi."""
     slot = _slot(datetime.datetime.now(TZ))
-    if _banks["slot"] != slot:
-        async with aiohttp.ClientSession(headers={"User-Agent": "Mozilla/5.0"}) as sess:
-            async with sess.get(ANIQ_URL, timeout=aiohttp.ClientTimeout(total=15)) as resp:
-                rows = _parse_banks(await resp.text())
-        if not rows:
-            return []                       # keshlanmaydi: keyingi so'rovda qayta olinadi
-        _banks.update(slot=slot, rows=rows)
-    return _banks["rows"]
+    async with aiohttp.ClientSession(headers={"User-Agent": "Mozilla/5.0"}) as sess:
+        async with sess.get(ANIQ_URL, timeout=aiohttp.ClientTimeout(total=12)) as resp:
+            resp.raise_for_status()
+            rows = _parse_banks(await resp.text())
+    if not rows:
+        raise ValueError("banklar ro'yxati bo'sh (sayt tuzilishi o'zgargan bo'lishi mumkin)")
+    _remember(slot, rows)
+    try:
+        await kv_set(KEY, {"date": slot[0].isoformat(), "fresh": slot[1], "rows": rows})
+    except Exception as e:  # noqa: BLE001 — kurs bor, faqat bazaga yozilmadi
+        logger.warning("Kurs bazaga yozilmadi: %r", e)
+    return rows
+
+
+async def load_rates() -> tuple[datetime.date, list[tuple[str, int, int]], bool]:
+    """(sana, kurslar, eskimi). Bot va web sahifa uchun umumiy; hech qayerda kurs bo'lmasa xato ko'taradi."""
+    slot = _slot(datetime.datetime.now(TZ))
+    if _banks["slot"] == slot and time.monotonic() - _banks["at"] < MEMORY:
+        return slot[0], _banks["rows"], False
+    saved = await _saved()
+    if saved and saved[0] == slot:
+        _remember(*saved)
+        return slot[0], saved[1], False
+    error: Exception | None = None
+    if _failed["at"] is None or time.monotonic() - _failed["at"] >= PAUSE:
+        try:
+            return slot[0], await refresh(), False
+        except Exception as e:  # noqa: BLE001 — boshqa sayt ishlamayapti
+            _failed["at"], error = time.monotonic(), e
+            logger.error("aniq.uz dan kurs olinmadi: %r", e)
+    if _banks["slot"] and (not saved or _banks["slot"] > saved[0]):      # baza o'qilmasa, xotiradagisi
+        saved = _banks["slot"], _banks["rows"]
+    if not saved:
+        raise error or RuntimeError("kurs yo'q")
+    return saved[0][0], saved[1], saved[0] != slot
+
+
+async def refresh_job(bot=None) -> None:
+    """Har kuni ertalab (umumiy ish): kurs bazada tayyor tursin."""
+    try:
+        await refresh()
+    except Exception as e:  # noqa: BLE001 — keyingi soatda yana uriniladi
+        logger.error("Kursni avtomatik olishda xato: %r", e)
 
 
 @router.message(Command("valyuta"))
 async def valyuta_handler(msg: types.Message):
-    now = datetime.datetime.now(TZ)
-    today, slot = now.strftime("%d.%m.%Y"), _slot(now)
-
-    # Keshdagi tayyor rasm (file_id) bo'lsa — darhol yuboramiz
-    if _cache["slot"] == slot and _cache["file_id"]:
-        try:
-            await msg.answer_photo(photo=_cache["file_id"])
-            return
-        except Exception as e:
-            logger.warning(f"Keshlangan file_id ishlamadi, qayta chizamiz: {e}")
-            _cache["file_id"] = None
-
     wait_msg = await msg.answer("⏳ Kurslar yuklanmoqda...")
-
     try:
-        banks = await load_banks()
-    except Exception as e:
-        logger.error(f"aniq.uz dan kurs olishda xato: {e}")
+        day, banks, old = await load_rates()
+    except Exception:  # noqa: BLE001 — sababi load_rates jurnalida
         with contextlib.suppress(Exception):
             await wait_msg.edit_text(
                 "❌ Kurslarni olishda xatolik yuz berdi.\n"
                 "Iltimos, birozdan so'ng qayta urinib ko'ring."
             )
         return
+    today = f"{day:%d.%m.%Y}"
+    caption = f"⚠️ aniq.uz hozir javob bermayapti. Kurslar {today} holatiga." if old else None
 
-    if not banks:
-        logger.warning("aniq.uz: banklar ro'yxati bo'sh (sayt tuzilishi o'zgargan bo'lishi mumkin)")
-        with contextlib.suppress(Exception):
-            await wait_msg.edit_text("⚠️ Banklar bo'yicha ma'lumot topilmadi.")
-        return
+    # Keshdagi tayyor rasm (file_id) bo'lsa — darhol yuboramiz
+    key = (day, tuple(banks))
+    if _cache["key"] == key and _cache["file_id"]:
+        try:
+            await msg.answer_photo(photo=_cache["file_id"], caption=caption)
+            with contextlib.suppress(Exception):
+                await wait_msg.delete()
+            return
+        except Exception as e:
+            logger.warning(f"Keshlangan file_id ishlamadi, qayta chizamiz: {e}")
+            _cache["file_id"] = None
 
     try:
         photo = await _draw_table(banks, today)
-        sent  = await msg.answer_photo(photo=photo)
+        sent  = await msg.answer_photo(photo=photo, caption=caption)
         # Keyingi so'rovlar uchun file_id ni keshlaymiz
         if sent.photo:
-            _cache["slot"]    = slot
+            _cache["key"]     = key
             _cache["file_id"] = sent.photo[-1].file_id
     except Exception as e:
         logger.error(f"Valyuta jadvalini chizishda xato: {e}")

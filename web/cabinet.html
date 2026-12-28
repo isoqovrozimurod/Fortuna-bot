@@ -15,7 +15,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 button,input,select{font:inherit;color:inherit}
 a{color:var(--blue)}
-:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}main:focus{outline:none}
 [hidden]{display:none!important}
 header{background:var(--card);border-bottom:1px solid var(--line)}
 .top{max-width:1080px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
@@ -46,6 +46,7 @@ text-decoration:none;display:inline-block;text-align:center}
 .btn:disabled{opacity:.55;cursor:default}.btn.alt{background:var(--soft);color:var(--blue)}
 .link{border:0;background:none;color:var(--blue);font-weight:600;padding:8px 0;cursor:pointer}
 .row{display:flex;gap:10px;flex-wrap:wrap}
+.gate{border:1px solid var(--blue);border-radius:12px;padding:14px}.gate .pre{margin:4px 0 12px;color:var(--mute)}.gate>a{display:inline-block;margin-top:12px;font-weight:600}
 .err{color:var(--red);background:var(--badbg);border-radius:10px;padding:10px 12px;margin:0}
 .sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
 .sum div{background:var(--soft);border-radius:12px;padding:12px 14px}.sum span{color:var(--mute);font-size:14px;display:block}
@@ -116,11 +117,11 @@ function money(name,ph,extra){const i=el("input",{name,inputmode:"numeric",autoc
     i.value=d.replace(/\B(?=(\d{3})+$)/g," ");const p=Math.max(i.value.length-end,0);i.setSelectionRange(p,p)});return i}
 const field=(title,hint,input)=>el("label",{},title,hint&&el("small",{},hint),input);
 const select=(name,opts)=>el("select",{name},opts.map(([v,t])=>el("option",{value:v},t)));
-function calcForm(fields,button,send,show){
+function calcForm(fields,button,send,show,gate){
   const err=el("p",{cls:"err",role:"alert",hidden:true}),out=el("div",{cls:"out","aria-live":"polite"}),btn=el("button",{cls:"btn"},button);
   const form=el("form",{novalidate:true,onsubmit:async e=>{e.preventDefault();err.hidden=true;btn.disabled=true;
     try{const r=await send(Object.fromEntries(new FormData(form)));out.replaceChildren(...show(r));out.scrollIntoView({behavior:"smooth",block:"start"})}
-    catch(x){err.textContent=x.message;err.hidden=false}finally{btn.disabled=false}}},...fields,err,btn);
+    catch(x){err.textContent=x.message;err.hidden=false}finally{btn.disabled=false}}},...fields,err,gate,btn);
   return[el("div",{cls:"card"},form),out]}
 const HEAD=["Sana","Foizlar","Asosiy qarz","Oylik to'lov","Qoldiq summa"];
 function table(head,rows,cls){return el("div",{cls:"scroll",tabindex:"0"},el("table",{cls},el("thead",{},el("tr",{},head.map(h=>el("th",{scope:"col"},h)))),
@@ -135,6 +136,10 @@ function schedule(r){
     el("div",{},el("span",{},"Differensial, 1-oy"),el("b",{},pay("diff")))),seg,box,
     el("p",{cls:"mute"},"Annuitetda har oy bir xil summa to'lanadi, differensialda to'lov oydan oyga kamayadi."))]}
 const phones=t=>el("p",{cls:"pre"},t);
+/* Referal havola va uning tugmalari: "Referal silka" bo'limida ham, imkoniyat tugagan kalkulyatorda ham */
+function share(d){const done=el("span",{cls:"mute",role:"status"});
+  return[el("p",{cls:"pre"},d.link),el("div",{cls:"row"},el("a",{cls:"btn",href:d.share,target:"_blank",rel:"noopener noreferrer"},"Telegramda ulashish"),
+    el("button",{type:"button",cls:"btn alt",onclick:async()=>{try{await navigator.clipboard.writeText(d.link);done.textContent="Nusxalandi"}catch{done.textContent="Havolani bosib turib nusxalang"}}},"Nusxalash")),done]}
 
 /* ── Bo'limlar ── */
 async function credits(key){
@@ -155,13 +160,16 @@ async function credits(key){
   out.push(el("div",{cls:"card"},el("h2",{},"Savol bormi?"),phones([d.call_center,d.phones].filter(Boolean).join("\n"))));return out}
 
 async function free(){
-  const inv=await api("invite"),left=el("p",{cls:"lead"});
-  const say=n=>left.textContent=inv.admin?"Hisoblashlar soni cheklanmagan.":n==null?"":n>0?"Qolgan hisoblash: "+n+" ta. Bot bilan bitta hisobda.":"Imkoniyatlar tugadi. \"Do'stga taklif\" bo'limidagi havola orqali yangisini oling.";
+  const inv=await api("invite"),left=el("p",{cls:"lead"}),
+    gate=el("div",{cls:"gate",hidden:true},el("b",{},"Referal silka"),el("div",{},"Do'stingizni taklif qiling: har bir yangi odam uchun +"+inv.per_ref+" hisoblash"),...share(inv),el("a",{href:"#taklif"},"Referal silka oynasini ochish ›"));
+  const say=n=>{const out=!inv.admin&&n!=null&&n<=0;gate.hidden=!out;
+    left.replaceChildren(...(out?["Imkoniyatlar tugadi. Yangisini olish: ",el("a",{href:"#taklif"},"Referal silka")]:[inv.admin?"Hisoblashlar soni cheklanmagan.":n==null?"":"Qolgan hisoblash: "+n+" ta. Bot bilan bitta hisobda."]))};
   say(inv.left);
   return[el("h1",{},"Kredit kalkulyatori"),left,...calcForm([field("Summa, so'm","100 000 – 1 000 000 000",money("amount","10 000 000")),
     field("Muddat, oy","1 – 360",el("input",{name:"months",inputmode:"numeric",maxlength:"3",autocomplete:"off",placeholder:"12"})),
     field("Yillik foiz, %","O'zingizga aytilgan foizni kiriting",el("input",{name:"rate",inputmode:"decimal",maxlength:"6",autocomplete:"off",placeholder:"20"}))],
-    "Hisoblash",v=>api("free",v),r=>{if(!inv.admin)say(r.left);return schedule(r)})]}
+    "Hisoblash",v=>api("free",v).catch(async x=>{const now=await api("invite").catch(()=>null);if(now)say(now.left);throw x}),   // imkoniyat botda tugagan bo'lishi mumkin
+    r=>{if(!inv.admin)say(r.left);return schedule(r)},gate)]}
 
 async function scoring(){
   const d=await once("scoring"),box=el("div"),types=select("type",d.rows.map(r=>[r.key,r.title]));
@@ -231,15 +239,14 @@ async function branches(){
     el("div",{cls:"seg",role:"group","aria-label":"Ko'rinish"},tabs.list,tabs.map),list,mapWrap]}
 
 async function rates(){const d=await api("rates");
-  return[el("h1",{},"Dollar kursi"),el("p",{cls:"lead"},d.date+". Manba: aniq.uz"),d.rows.length?el("div",{cls:"card"},
+  return[el("h1",{},"Dollar kursi"),el("p",{cls:"lead"},d.old?"Manba sayt hozir javob bermayapti. Kurslar "+d.date+" holatiga (aniq.uz).":d.date+". Manba: aniq.uz"),d.rows.length?el("div",{cls:"card"},
     table(["Bank","Sotib olish","Sotish"],d.rows.map(r=>[r.bank,fmt(r.buy),fmt(r.sell)]))):el("p",{cls:"mute"},"Kurslar hozircha topilmadi.")]}
 
-async function invite(){const d=await api("invite"),done=el("span",{cls:"mute",role:"status"});
-  return[el("h1",{},"Do'stga taklif"),el("p",{cls:"lead"},d.admin?"Sizda hisoblashlar cheklanmagan.":"Havolangiz orqali botga kelgan har bir yangi odam uchun +"+d.per_ref+" hisoblash, har "+d.step+" kishida yana +"+d.step_bonus+"."),
+async function invite(){const d=await api("invite");
+  return[el("h1",{},"Referal silka"),el("p",{cls:"lead"},d.admin?"Sizda hisoblashlar cheklanmagan.":"Havolangiz orqali botga kelgan har bir yangi odam uchun +"+d.per_ref+" hisoblash, har "+d.step+" kishida yana +"+d.step_bonus+"."),
     el("div",{cls:"sum"},el("div",{},el("span",{},"Taklif qilganlaringiz"),el("b",{},String(d.invited))),
       !d.admin&&d.left!=null&&el("div",{},el("span",{},"Qolgan hisoblash"),el("b",{},String(d.left)))),
-    el("div",{cls:"card"},el("p",{cls:"pre"},d.link),el("div",{cls:"row"},el("a",{cls:"btn",href:d.share,target:"_blank",rel:"noopener noreferrer"},"Telegramda ulashish"),
-      el("button",{cls:"btn alt",onclick:async()=>{try{await navigator.clipboard.writeText(d.link);done.textContent="Nusxalandi"}catch{done.textContent="Havolani bosib turib nusxalang"}}},"Nusxalash")),done)]}
+    el("div",{cls:"card"},...share(d))]}
 
 async function contact(){const d=await once("contact"),L=[["call_center","Yagona raqam"],["phones","Telefonlar"],["address","Manzil"],["landmark","Mo'ljal"],["work_hours","Ish vaqti"],["telegram","Telegram"]];
   return[el("h1",{},"Bog'lanish"),el("div",{cls:"card"},el("dl",{},L.filter(([k])=>d[k]).map(([k,t])=>el("div",{},el("dt",{},t),el("dd",{},d[k]))))),
@@ -251,7 +258,7 @@ async function vacancies(){const d=await api("vacancies");
 
 /* ── Yo'naltirish ── */
 const PAGES={kredit:["Kredit turlari",credits],kalkulyator:["Kalkulyator",free],scoring:["Scoring",scoring,true],filiallar:["Filiallar",branches],
-  kurs:["Dollar kursi",rates],taklif:["Do'stga taklif",invite],aloqa:["Bog'lanish",contact],vakansiya:["Vakansiyalar",vacancies]};
+  kurs:["Dollar kursi",rates],taklif:["Referal silka",invite],aloqa:["Bog'lanish",contact],vakansiya:["Vakansiyalar",vacancies]};
 async function route(){
   const[name,arg]=location.hash.slice(1).split("/"),key=PAGES[name]&&(!PAGES[name][2]||me.staff)?name:"kredit",mine=++turn;
   document.querySelectorAll("nav a").forEach(a=>{const on=a.hash==="#"+key;on?a.setAttribute("aria-current","page"):a.removeAttribute("aria-current");

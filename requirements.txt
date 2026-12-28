@@ -15,6 +15,9 @@ upstash-redis==1.0.0
 gspread==6.1.2
 google-auth==2.35.0
 
+# Dasturlar nazorati: imzo kalitini bir marta yaratish (core/apps.py)
+rsa==4.9.1
+
 # Kassa: rasm, PDF, Excel
 Pillow==13.0.0
 pypdf==7.3.1

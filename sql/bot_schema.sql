@@ -648,3 +648,65 @@ revoke execute on function public.lock_take(text, text, int) from public, anon, 
 revoke execute on function public.lock_release(text, text) from public, anon, authenticated;
 grant execute on function public.lock_take(text, text, int) to service_role;
 grant execute on function public.lock_release(text, text) to service_role;
+
+-- ── Kompyuter dasturlari nazorati (2026-12): qaysi dastur qaysi kompyuterda, ruxsat, promo kod ──
+-- Yopiq kalit va parol kodi bot_kv da (apps_key, apps_admin). Repo ochiq: qiymati bu yerga yozilmasin.
+create table if not exists public.apps (
+  key          text primary key,
+  title        text not null,
+  trial_days   int  not null default 7,          -- yangi kompyuterga sinov
+  offline_days int  not null default 7,          -- internetsiz ko'pi bilan
+  servers      jsonb not null default '[]',      -- server manzili o'zgarsa, dasturlar yangisini shu yerdan biladi
+  created_at   timestamptz not null default now()
+);
+create table if not exists public.app_devices (
+  id           bigint generated always as identity primary key,
+  app_key      text not null references public.apps(key),
+  hw           text not null,                    -- kompyuter belgisi (SHA-256), seriya raqamlari saqlanmaydi
+  pc           text not null default '',
+  win_user     text not null default '',
+  branch       text not null default '',
+  user_id      bigint references public.bot_users(id) on delete set null,   -- kim ishlatadi (Telegram); bitta odamda bir necha kompyuter bo'ladi
+  link_code    text unique,                      -- botga ulash uchun bir martalik havola
+  link_until   timestamptz,
+  ask          text not null default '',         -- promo so'rovi: wait — kutyapti, no — rad etilgan
+  os           text not null default '',
+  version      text not null default '',
+  ip           text not null default '',
+  first_seen   timestamptz not null default now(),
+  last_seen    timestamptz not null default now(),
+  expires_at   timestamptz,
+  permanent    boolean not null default false,
+  blocked      boolean not null default false,
+  told         boolean not null default false,   -- "muddat tugadi" xabari yuborilganmi
+  fails        int not null default 0,           -- ketma-ket xato parol
+  locked_until timestamptz,
+  unique (app_key, hw)
+);
+create table if not exists public.app_ips (
+  device_id  bigint not null references public.app_devices(id) on delete cascade,
+  ip         text not null,
+  first_seen timestamptz not null default now(),
+  last_seen  timestamptz not null default now(),
+  primary key (device_id, ip)
+);
+create table if not exists public.app_promos (
+  code       text primary key,
+  app_key    text not null references public.apps(key),
+  days       int,                                -- null: doimiy ruxsat
+  device_id  bigint references public.app_devices(id) on delete cascade,   -- null: birinchi kiritgan kompyuter
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  off        boolean not null default false,     -- bosh admin faolsizlantirgan
+  used_by    bigint references public.app_devices(id) on delete set null,
+  used_at    timestamptz
+);
+create index if not exists app_devices_user_idx on public.app_devices (user_id);
+create index if not exists app_promos_device_idx on public.app_promos (device_id);
+create index if not exists app_promos_used_by_idx on public.app_promos (used_by);
+create index if not exists app_promos_app_idx on public.app_promos (app_key);
+alter table public.apps        enable row level security;
+alter table public.app_devices enable row level security;
+alter table public.app_ips     enable row level security;
+alter table public.app_promos  enable row level security;
+insert into public.apps (key, title) values ('scoring', 'Scoring') on conflict (key) do nothing;

@@ -15,7 +15,7 @@ from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from core import content
+from core import content, scoring_rules
 from core.auth import is_staff
 from kassa.logic import parse_amount
 from aiogram.types import (
@@ -30,54 +30,65 @@ router = Router()
 
 # ===================== KREDIT KONFIGURATSIYASI =====================
 
-# Kredit muddatlari (oy)
-TERMS = {
-    "pensiya":  [12, 18, 24, 30, 36],
-    "ish_haqi": [12, 18, 24, 30, 36],
-    "hamkor":   [12],
-}
+# Qiymatlar bazada (core/scoring_rules.py), refresh() ularni shu yerga ko'chiradi
+RULES: dict = {}
+TERMS: dict = {}
+BASE_LIMIT = RAISED_LIMIT = 0.0
+STEP = MIN_SUM = 0
 
-# Qarz yuki chegaralari
-BASE_LIMIT = 0.50       # o'z daromadi bilan
-RAISED_LIMIT = 0.75     # qo'shimcha daromad bilan (asosiy daromadga nisbatan)
-STEP = 100_000          # maksimal summa shu qadamgacha pastga yaxlitlanadi
-MIN_SUM = 3_000_000     # eng kichik kredit summasi
+
+def _apply(r: dict) -> None:
+    global RULES, TERMS, BASE_LIMIT, RAISED_LIMIT, STEP, MIN_SUM
+    RULES, TERMS, BASE_LIMIT, RAISED_LIMIT, STEP, MIN_SUM = r, r["terms"], r["base"], r["raised"], r["step"], r["min"]
+
+
+_apply(scoring_rules.DEFAULT)
+
+
+async def refresh() -> None:
+    """Hisoblashdan oldin chaqiriladi: bosh admin o'zgartirgan qoidalar 1 daqiqada kuchga kiradi."""
+    _apply(await scoring_rules.load())
+
+
+def pct(v: float) -> str:
+    return f"{round(v * 100, 2):g}%"
+
+
+def _job(kredit_turi: str, ish_joyi: str) -> str:
+    if kredit_turi == "ish_haqi":
+        return "xususiy" if ish_joyi == "xususiy" else "budjet"
+    return kredit_turi
 
 
 def max_cap(kredit_turi: str, ish_joyi: str = "") -> int:
     """Kredit turining eng katta summasi."""
-    if kredit_turi == "ish_haqi":
-        return 20_000_000 if ish_joyi == "xususiy" else 40_000_000
-    return {"pensiya": 50_000_000, "hamkor": 20_000_000}[kredit_turi]
+    return RULES["cap"][_job(kredit_turi, ish_joyi)]
 
 
 def raise_cap(kredit_turi: str, ish_joyi: str = "") -> int:
     """Qaysi summagacha 75% ga oshirish mumkin (0 — umuman mumkin emas)."""
-    if kredit_turi == "ish_haqi":
-        return 10_000_000 if ish_joyi == "xususiy" else 20_000_000
-    return {"pensiya": 50_000_000, "hamkor": 0}[kredit_turi]
+    return RULES["raise"][_job(kredit_turi, ish_joyi)]
 
 
-_RULE = ("• Qarz yuki <b>50%</b> dan oshmasligi kerak\n"
-         "• Qo'shimcha daromad bilan <b>75%</b> gacha oshirish mumkin — qancha kerakligini bot hisoblab beradi\n")
-LIMIT_TEXT = {
-    "pensiya": (
-        "📌 <b>Pensiya krediti — qarz yuki chegarasi:</b>\n" + _RULE +
-        "• Oylik daromad sifatida oxirgi pensiya summasi kiritiladi"
-    ),
-    "ish_haqi": (
-        "📌 <b>Ish haqi krediti — qarz yuki chegarasi:</b>\n" + _RULE +
-        "  – Budjet tashkiloti: 75% faqat 20M gacha, 20M–40M → <b>50%</b>\n"
-        "  – Xususiy tashkilot: 75% faqat 10M gacha, 10M–20M → <b>50%</b>\n"
-        "• Formula: Yillik daromad × 88% ÷ 12 = oylik daromad"
-    ),
-    "hamkor": (
-        "📌 <b>Hamkor krediti — qarz yuki chegarasi:</b>\n"
-        "• Qarz yuki <b>50%</b> dan oshmasligi kerak\n"
-        "• Formula: Yillik daromad × 88% ÷ 12 = oylik daromad\n"
-        "• Muddat: faqat 12 oy"
-    ),
-}
+def _mln(n: int) -> str:
+    return f"{n / 1_000_000:g}M"
+
+
+def limit_text(kredit_turi: str) -> str:
+    """Qarz yuki chegarasi haqida xodimga ko'rinadigan izoh (amaldagi qoidalar bo'yicha)."""
+    base, up = pct(BASE_LIMIT), pct(RAISED_LIMIT)
+    formula = f"• Formula: Yillik daromad × {pct(RULES['coef'])} ÷ 12 = oylik daromad"
+    rule = f"• Qarz yuki <b>{base}</b> dan oshmasligi kerak\n"
+    if kredit_turi == "hamkor":
+        months = ", ".join(map(str, TERMS["hamkor"]))
+        return f"📌 <b>Hamkor krediti — qarz yuki chegarasi:</b>\n{rule}{formula}\n• Muddat: faqat {months} oy"
+    rule += f"• Qo'shimcha daromad bilan <b>{up}</b> gacha oshirish mumkin — qancha kerakligini bot hisoblab beradi\n"
+    if kredit_turi == "pensiya":
+        return f"📌 <b>Pensiya krediti — qarz yuki chegarasi:</b>\n{rule}• Oylik daromad sifatida oxirgi pensiya summasi kiritiladi"
+    rows = "".join(f"  – {name} tashkilot{end}: {up} faqat {_mln(raise_cap('ish_haqi', j))} gacha, "
+                   f"{_mln(raise_cap('ish_haqi', j))}–{_mln(max_cap('ish_haqi', j))} → <b>{base}</b>\n"
+                   for j, name, end in (("budjet", "Budjet", "i"), ("xususiy", "Xususiy", "")))
+    return f"📌 <b>Ish haqi krediti — qarz yuki chegarasi:</b>\n{rule}{rows}{formula}"
 
 
 # ===================== HISOBLASH FUNKSIYALARI =====================
@@ -129,15 +140,15 @@ def parse_sum(text: str | None) -> float | None:
 
 def monthly_income(yearly: float) -> float:
     """Yillik daromad × 88% ÷ 12."""
-    return yearly * 0.88 / 12
+    return yearly * RULES["coef"] / 12
 
 
 def refusal(r: dict, turi: str, ish_joyi: str = "") -> str:
     """Kredit nega ajratilmasligi (status == "no")."""
     cap75 = raise_cap(turi, ish_joyi)
     if cap75 and r["load_pct"] <= RAISED_LIMIT:
-        return f"{fmt(cap75)} so'mdan katta summada 75% qo'llanmaydi, chegara 50%."
-    return f"Qarz yuki {r['limit_pct'] * 100:.0f}% dan oshib ketdi."
+        return f"{fmt(cap75)} so'mdan katta summada {pct(RAISED_LIMIT)} qo'llanmaydi, chegara {pct(BASE_LIMIT)}."
+    return f"Qarz yuki {pct(r['limit_pct'])} dan oshib ketdi."
 
 
 def extra_income(payments: float, income: float) -> int:
@@ -215,12 +226,12 @@ def result_text(data: dict, rate: float) -> str:
         lines.append(f"🏦 Pensiya: <b>{fmt(daromad)}</b> so'm")
     else:
         lines += [f"📈 Yillik daromad: <b>{fmt(data.get('yillik_daromad', daromad))}</b> so'm",
-                  f"💵 Oylik daromad (×88%÷12): <b>{fmt(daromad)}</b> so'm"]
+                  f"💵 Oylik daromad (×{pct(RULES['coef'])}÷12): <b>{fmt(daromad)}</b> so'm"]
     if mavjud > 0:
         lines.append(f"📋 Mavjud kredit to'lovlari: <b>{fmt(mavjud)}</b> so'm")
     lines += ["", f"📌 Annuitet oylik to'lov: <b>{fmt(r['ann_payment_requested'])}</b> so'm",
               f"📌 Differensial 1-oy to'lov: <b>{fmt(r['diff_payment_requested'])}</b> so'm", "",
-              f"📊 Qarz yuki: <b>{load * 100:.1f}% {'&lt;' if r['status'] == 'ok' else '&gt;'} 50%</b>", ""]
+              f"📊 Qarz yuki: <b>{load * 100:.1f}% {'&lt;' if r['status'] == 'ok' else '&gt;'} {pct(BASE_LIMIT)}</b>", ""]
 
     if r["status"] == "ok":
         lines.append("✅ <b>KREDIT AJRATILISHI MUMKIN</b>\nQo'shimcha daromad kerak emas.")
@@ -228,11 +239,11 @@ def result_text(data: dict, rate: float) -> str:
         jami = daromad + r["extra"]
         lines += ["🟡 <b>QO'SHIMCHA DAROMAD BILAN MUMKIN</b>",
                   f"➕ Kerak: oyiga kamida <b>{fmt(r['extra'])}</b> so'm qo'shimcha daromad",
-                  f"Shunda jami daromad {fmt(jami)} so'm bo'lib, qarz yuki 50% dan oshmaydi."]
+                  f"Shunda jami daromad {fmt(jami)} so'm bo'lib, qarz yuki {pct(BASE_LIMIT)} dan oshmaydi."]
     else:
         lines += ["❌ <b>KREDIT AJRATILISHI MUMKIN EMAS</b>", f"⚠️ {refusal(r, turi, ish_joyi)}"]
 
-    lines += ["", "──────────────────────────", "📈 <b>Eng ko'pi (qarz yuki &lt; 50%):</b>"]
+    lines += ["", "──────────────────────────", f"📈 <b>Eng ko'pi (qarz yuki &lt; {pct(BASE_LIMIT)}):</b>"]
     names = {"ann": "🔵 Annuitet", "diff": "🟢 Differensial"}
     for kind, name in names.items():
         lines.append(f"{name}:")
@@ -240,7 +251,7 @@ def result_text(data: dict, rate: float) -> str:
             lines.append(f"  {t} oy → <b>{fmt(v[kind])}</b> so'm" if v[kind] else f"  {t} oy → ajratilmaydi")
 
     if any(v for row in r["max_raised"].values() for v in row.values()):
-        lines += ["", "📈 <b>Qo'shimcha daromad bilan (75% gacha):</b>"]
+        lines += ["", f"📈 <b>Qo'shimcha daromad bilan ({pct(RAISED_LIMIT)} gacha):</b>"]
         for kind, name in names.items():
             rows = [(t, v[kind]) for t, v in r["max_raised"].items() if v[kind]]
             if rows:
@@ -329,6 +340,7 @@ async def cb_kredit_turi(call: CallbackQuery, state: FSMContext):
     if not turi:
         return
 
+    await refresh()
     product = await content.product(turi)
     if not product or not product.get("rate"):
         await state.clear()
@@ -340,7 +352,7 @@ async def cb_kredit_turi(call: CallbackQuery, state: FSMContext):
     await call.answer()
 
     # Izoh ko'rsatamiz
-    izoh = LIMIT_TEXT[turi]
+    izoh = limit_text(turi)
     await call.message.edit_text(izoh, parse_mode="HTML")
 
     if turi == "ish_haqi":

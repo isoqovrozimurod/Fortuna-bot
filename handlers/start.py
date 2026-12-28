@@ -19,6 +19,7 @@ from aiogram.types import (CallbackQuery, InlineKeyboardButton as Btn, InlineKey
 from core import content, media, menu, referral, users
 from core.auth import is_admin
 from core.db import DBError, db
+from handlers import apps
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -139,6 +140,7 @@ class PhoneGateMiddleware(BaseMiddleware):
             await users.touch(user)
             if isinstance(event, Message) and (event.text or "").startswith("/start "):
                 await referral.capture(user, event.text)     # yangi odam taklif havolasi bilan keldi
+                apps.remember(user.id, event.text)           # yoki kompyuter dasturidan: raqamdan keyin davom etadi
             now = time.monotonic()
             if now - _last_prompt.get(user.id, 0.0) >= PROMPT_COOLDOWN:
                 _last_prompt[user.id] = now
@@ -166,4 +168,6 @@ async def on_contact(msg: Message, bot: Bot):
         _last_prompt.pop(user.id, None)
     await msg.answer("✅ <b>Raqamingiz tasdiqlandi!</b>", reply_markup=MAIN_KB)
     await referral.confirm(bot, user)
+    if await apps.resume(bot, user.id):
+        return
     await send_promo(bot, user.id)

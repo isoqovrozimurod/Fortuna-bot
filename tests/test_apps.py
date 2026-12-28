@@ -1,0 +1,490 @@
+"""Kompyuter dasturlari nazorati: ruxsat, muddat, bloklash, promo kod, parol, qoidalar (tarmoqsiz)."""
+import asyncio
+import base64
+import hashlib
+import json
+import os
+import sys
+from datetime import timedelta
+from types import SimpleNamespace as NS
+
+import pytest
+from aiohttp import web as aioweb
+from aiohttp.test_utils import TestClient, TestServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [ROOT, os.path.dirname(os.path.abspath(__file__))]
+os.environ.update(BOSS_ID="", SUPABASE_SERVICE_KEY="")
+
+from fake_db import FakeDB  # noqa: E402
+
+from core import apps, content, runtime, scoring_rules  # noqa: E402
+from core.db import db  # noqa: E402
+from handlers import apps as side, scoring  # noqa: E402
+from web import apps as wapps, panel  # noqa: E402
+
+HEAD = 1
+HW, HW2 = "a" * 64, "b" * 64
+RATE = 47.125
+PASSWORD = "sinov-paroli"
+# Faqat sinov uchun kichik kalit (haqiqiysi bazada)
+P, Q = 2 ** 521 - 1, 2 ** 607 - 1
+N, D = P * Q, pow(65537, -1, (P - 1) * (Q - 1))
+
+
+class Bot:
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat, text, reply_markup=None):
+        self.sent.append((chat, text, [b.callback_data for row in reply_markup.inline_keyboard for b in row] if reply_markup else []))
+
+
+async def staff(uid):
+    return uid == 50
+
+
+class World:
+    def __init__(self, mp):
+        self.db = FakeDB(products=[{"key": k, "title": k, "active": True, "rate": RATE} for k in scoring_rules.TYPES],
+                         kv={"apps_key": {"n": f"{N:x}", "d": f"{D:x}"},
+                             "apps_admin": {"sha256": hashlib.sha256(PASSWORD.encode()).hexdigest()}},
+                         branches=[{"name": "G'allaorol"}, {"name": "Bulung'ur"}])
+        self.bot = Bot()
+        mp.setattr(db, "request", self.db.request)
+        self.db.t["bot_users"] = [{"id": uid, "first_name": "Aziz", "last_name": "<b>", "username": None, "phone": "+998901112233"} for uid in (50, 51)]
+        mp.setattr(runtime, "bot", self.bot)
+        mp.setattr(runtime, "bot_username", "sinov_bot")
+        mp.setattr(apps, "is_staff", staff)
+        mp.setattr(side, "settings", NS(admin_id=HEAD))
+        mp.setattr(panel, "settings", NS(admin_id=HEAD))
+        panel._epoch.update(v=0, at=0.0)
+        apps._key.clear()
+        wapps._hits.clear()
+        content.invalidate()
+        scoring_rules._cache.update(at=0.0, rules=scoring_rules.DEFAULT)
+        scoring._apply(scoring_rules.DEFAULT)
+
+    def run(self, fn):
+        async def go():
+            app = aioweb.Application()
+            panel.setup(app)
+            wapps.setup(app)
+            async with TestClient(TestServer(app)) as c:
+                return await fn(c)
+        try:
+            return asyncio.run(go())
+        finally:
+            scoring._apply(scoring_rules.DEFAULT)
+
+    @property
+    def device(self):
+        return self.db.t["app_devices"][0]
+
+
+@pytest.fixture
+def w(monkeypatch):
+    return World(monkeypatch)
+
+
+async def post(c, name, status=200, hw=HW, **body):
+    r = await c.post(f"/app/v1/{name}", json={"app": "scoring", "hw": hw, "nonce": "n1", "pc": "KASSA-1", **body},
+                     headers={"X-Forwarded-For": "84.54.1.2, 10.0.0.1"})
+    j = await r.json()
+    assert r.status == status, j
+    return opened(j) if "sig" in j else j
+
+
+def opened(j):
+    """Dastur qilgandek: imzoni ochiq kalit bilan tekshiradi."""
+    data = base64.b64decode(j["data"])
+    block = pow(int.from_bytes(base64.b64decode(j["sig"]), "big"), 65537, N).to_bytes((N.bit_length() + 7) // 8, "big")
+    assert block.startswith(b"\x00\x01\xff") and block.endswith(b"\x00" + apps._PREFIX + hashlib.sha256(data).digest())
+    return json.loads(data)
+
+
+async def join(c, w, hw=HW, uid=50, **body):
+    """Dastur ochildi va odam bot orqali ulandi."""
+    lic = await post(c, "check", hw=hw, **body)
+    assert lic["state"] == "link" and "rules" not in lic
+    code = lic["link"].split("start=app_")[1]
+    assert await apps.link(code, uid) and await apps.link(code, 51) is None      # havola bir martalik
+    w.bot.sent.clear()
+
+
+def past(days=1):
+    return (apps.now() - timedelta(days=days)).isoformat()
+
+
+def test_new_computer(w):
+    async def go(c):
+        lic = await post(c, "check", branch="G'allaorol")
+        assert lic["state"] == "link" and "rules" not in lic and lic["link"].startswith("https://t.me/sinov_bot?start=app_")
+        assert lic["link"] == (await post(c, "check"))["link"] and w.device["expires_at"] is None and not w.bot.sent
+        code = lic["link"].split("app_")[1]
+        await post(c, "request", 400)                              # ro'yxatdan o'tmasdan promo so'rab bo'lmaydi
+        await post(c, "promo", 400, code=await apps.make_promo("scoring", 7))
+        await side.cmd_link(NS(from_user=NS(id=50), text=f"/start app_{code}"), w.bot)
+        assert w.bot.sent[0][0] == 50 and "KASSA-1" in w.bot.sent[0][1] and "84.54.1.2" in w.bot.sent[0][1]
+        assert w.device["user_id"] is None                         # "Ha, meniki" bosilmaguncha ulanmaydi
+        w.bot.sent.clear()
+        await side.cb_link(NS(data=f"applink:{code}", from_user=NS(id=50), message=NS(edit_text=nothing), answer=nothing), w.bot)
+        lic = await post(c, "check")
+        assert lic["user"] == "Aziz <b>" and lic["state"] == "trial" and lic["nonce"] == "n1" and lic["hw"] == HW
+        assert 6.9 < (lic["until"] - lic["now"]) / 86400 <= 7 and lic["offline"] - lic["now"] == 7 * 86400
+        assert lic["rules"]["rates"]["pensiya"] == RATE and lic["rules"]["base"] == 0.5
+        assert w.device["branch"] == "G'allaorol" and w.device["ip"]          # bo'sh maydon eskisini o'chirmaydi == "84.54.1.2"
+        assert [r["ip"] for r in w.db.t["app_ips"]] == ["84.54.1.2"]
+        assert len(w.bot.sent) == 1                               # yangi kompyuter haqida bitta xabar
+        chat, text, btns = w.bot.sent[0]
+        assert chat == HEAD and "KASSA-1" in text and "Aziz &lt;b&gt;" in text and "+998901112233" in text and "Xodim" in text and "84.54.1.2" in text
+        assert {"app:full:1", "app:days:1:7", "app:days:1:30", "app:promo:1", "app:block:1"} <= set(btns)
+        assert str(RATE) not in text
+        assert (await post(c, "branches"))["rows"] == ["Bulung'ur", "G'allaorol"]
+    w.run(go)
+
+
+async def nothing(*a, **kw):
+    return None
+
+
+def test_bad_requests(w):
+    async def go(c):
+        await post(c, "check", 400, hw="xx")
+        await post(c, "check", 404, app="yoq")
+        assert (await c.post("/app/v1/check", data=b"{")).status == 400
+        assert (await c.post("/app/v1/check", json=[1])).status == 400
+        await post(c, "promo", 400, code="FB-AAAA-BBBB-CCCC")     # hali ro'yxatda yo'q
+        assert (await c.get("/panel/api/apps")).status == 404      # panel ro'yxati begonaga yopiq
+        assert (await c.post("/panel/api/apps", json={"id": 1, "action": "full"})).status == 404
+        assert not w.db.t["app_devices"]
+    w.run(go)
+
+
+def test_expired_and_blocked_get_no_rules(w):
+    async def go(c):
+        await join(c, w)
+        w.device["expires_at"] = past()
+        lic = await post(c, "check")
+        assert lic["state"] == "expired" and "rules" not in lic
+        w.device.update(permanent=True)
+        assert (await post(c, "check"))["state"] == "full"
+        w.device.update(blocked=True)
+        lic = await post(c, "check")
+        assert lic["state"] == "blocked" and "rules" not in lic
+        await post(c, "admin/login", 403, password=PASSWORD)
+    w.run(go)
+
+
+def test_promo_request_goes_to_admin_and_back(w):
+    """So'rov: kim va qaysi IP dan -> tasdiq -> kod dasturning o'zida chiqadi."""
+    async def go(c):
+        await join(c, w)
+        w.device["expires_at"] = past()
+        lic = await post(c, "request")
+        assert lic["ask"] == "wait" and lic["offer"] is None
+        chat, text, btns = w.bot.sent[-1]
+        assert chat == HEAD and "Promo kod so'rayapti" in text and all(x in text for x in ("Aziz", "+998901112233", "KASSA-1", "84.54.1.2"))
+        assert {"app:code:1:7", "app:code:1:30", "app:code:1:0", "app:no:1"} <= set(btns)
+        await post(c, "request", 403)                              # ketma-ket bosib bo'lmaydi
+        msg = NS(edit_reply_markup=nothing, edit_text=nothing)
+        await side.on_button(NS(data="app:no:1", message=msg, answer=nothing), w.bot)
+        assert (await post(c, "check"))["ask"] == "no" and w.bot.sent[-1][0] == 50 and "rad etildi" in w.bot.sent[-1][1]
+        await side.on_button(NS(data="app:code:1:15", message=msg, answer=nothing), w.bot)
+        lic = await post(c, "check")
+        assert lic["state"] == "expired" and lic["ask"] == "" and lic["offer"]["days"] == 15
+        assert lic["offer"]["code"] in w.bot.sent[-1][1] and w.bot.sent[-1][0] == 50
+        lic = await post(c, "promo", code=lic["offer"]["code"])
+        assert lic["state"] == "trial" and lic["offer"] is None and lic["rules"]
+    w.run(go)
+
+
+def test_promo_off_and_extend(w):
+    async def go(c):
+        await join(c, w)
+        w.device["expires_at"] = past()
+        code = await apps.make_promo("scoring", apps.STANDARD, 1)
+        assert apps.STANDARD == 30
+        await apps.promo_act(code, "off")                          # kiritilmagan kod to'xtatildi
+        assert (await post(c, "check"))["offer"] is None
+        await post(c, "promo", 400, code=code)
+        w.db.t["app_promos"][0]["expires_at"] = past()
+        p = await apps.promo_act(code, "more")                     # muddati o'tgan bo'lsa ham bugundan 30 kun
+        assert not p["off"] and 29.9 < (apps.when(p["expires_at"]) - apps.now()).total_seconds() / 86400 <= 30
+        lic = await post(c, "promo", code=code)
+        assert 29.9 < (lic["until"] - lic["now"]) / 86400 <= 30
+        await apps.promo_act(code, "more")                         # ishlatilgan kod: kompyuterdagi ruxsat uzayadi
+        lic = await post(c, "check")
+        assert 59.9 < (lic["until"] - lic["now"]) / 86400 <= 60
+        alerts = []
+
+        async def alert(text, **kw):
+            alerts.append(text)
+        await side.on_code(NS(data=f"appcode:off:{code}", message=NS(edit_text=nothing), answer=alert))
+        assert "ruxsat ham to'xtadi" in alerts[0] and (await post(c, "check"))["state"] == "expired"
+        w.bot.sent.clear()
+        await side.expire_job(w.bot)
+        assert not w.bot.sent                                      # o'zi to'xtatgani haqida yana xabar kelmaydi
+        await apps.act(1, "full")
+        with pytest.raises(ValueError):
+            await apps.promo_act(code, "more")                     # doimiy ruxsat muddatliga aylanib qolmasin
+    w.run(go)
+
+
+def test_one_account_many_computers(w):
+    async def go(c):
+        await join(c, w)
+        await join(c, w, hw=HW2)
+        assert [d["user_id"] for d in w.db.t["app_devices"]] == [50, 50]
+        await apps.act(1, "block")                                 # biri yopilsa, ikkinchisi ishlayveradi
+        assert (await post(c, "check"))["state"] == "blocked" and (await post(c, "check", hw=HW2))["state"] == "trial"
+    w.run(go)
+
+
+def test_relink_gives_no_new_trial(w):
+    async def go(c):
+        await join(c, w)
+        old = w.device["expires_at"] = past()
+        w.device["user_id"] = None                                 # akkaunt bazadan o'chirilgan
+        await join(c, w, uid=51)
+        assert w.device["expires_at"] == old and apps.state(w.device) == "expired"
+        w.device.update(user_id=None, link_code="eski", link_until=past())
+        assert await apps.by_link("eski") is None and await apps.link("eski", 50) is None
+    w.run(go)
+
+
+def test_new_person_continues_after_phone(w):
+    """Botga birinchi marta kirgan odam: telefon so'raladi, keyin ulash davom etadi."""
+    async def go(c):
+        code = (await post(c, "check"))["link"].split("app_")[1]
+        side.remember(50, f"/start app_{code}")
+        side.remember(51, "/start ref_5")
+        assert await side.resume(w.bot, 50) and w.bot.sent[-1][2] == [f"applink:{code}", "applink:"]
+        assert not await side.resume(w.bot, 50) and not await side.resume(w.bot, 51)
+    w.run(go)
+
+
+def test_expire_notice_once(w):
+    async def go(c):
+        await join(c, w)
+        await side.expire_job(w.bot)
+        assert not w.bot.sent
+        w.device["expires_at"] = past()
+        await side.expire_job(w.bot)
+        await side.expire_job(w.bot)
+        assert len(w.bot.sent) == 1 and "muddati tugadi" in w.bot.sent[0][1]
+        await apps.act(1, "days", 10)                              # yana muddat berilsa, keyingi tugashda yana xabar
+        assert w.device["told"] is False and apps.state(w.device) == "trial"
+    w.run(go)
+
+
+def test_promo_codes(w):
+    async def go(c):
+        await join(c, w)
+        await join(c, w, hw=HW2)
+        w.device["expires_at"] = past()
+        code = await apps.make_promo("scoring", 10)
+        lic = await post(c, "promo", code=code.lower().replace("-", " "))
+        assert lic["state"] == "trial" and 9.9 < (lic["until"] - lic["now"]) / 86400 <= 10
+        await post(c, "promo", 400, code=code)                     # bir martalik
+        await post(c, "promo", 400, hw=HW2, code=code)
+        own = await apps.make_promo("scoring", None, 1)
+        assert "boshqa kompyuter" in (await post(c, "promo", 400, hw=HW2, code=own))["error"]
+        w.device["blocked"] = True
+        general = await apps.make_promo("scoring", 7)
+        assert "bloklangan" in (await post(c, "promo", 400, code=general))["error"]
+        assert (await post(c, "promo", code=own))["state"] == "full"      # aynan shu kompyuterga berilgan kod ochadi
+        late = await apps.make_promo("scoring", 7)
+        w.db.t["app_promos"][-1]["expires_at"] = past()
+        await post(c, "promo", 400, hw=HW2, code=late)
+        for _ in range(8):
+            r = await c.post("/app/v1/promo", json={"app": "scoring", "hw": HW2, "code": "FB-2222-2222-2222"})
+        assert r.status == 403                                     # terib topib bo'lmaydi
+    w.run(go)
+
+
+def test_promo_race(w):
+    """Bitta kodni ikki kompyuter bir vaqtda kiritsa, faqat bittasiga ishlaydi."""
+    async def go(c):
+        await join(c, w)
+        await join(c, w, hw=HW2)
+        code = await apps.make_promo("scoring", None)
+        a, b = w.db.t["app_devices"]
+        res = await asyncio.gather(apps.use_promo(dict(a), code), apps.use_promo(dict(b), code), return_exceptions=True)
+        assert sum(isinstance(r, ValueError) for r in res) == 1 and sum(d["permanent"] for d in (a, b)) == 1
+    w.run(go)
+
+
+def test_days_added_to_remaining(w):
+    async def go(c):
+        await join(c, w)
+        d = await apps.act(1, "days", 30)
+        assert 36.9 < (apps.when(d["expires_at"]) - apps.now()).total_seconds() / 86400 <= 37
+        with pytest.raises(ValueError):
+            await apps.act(1, "days", 5000)
+    w.run(go)
+
+
+def test_password(w):
+    async def go(c):
+        await join(c, w)
+        assert "noto'g'ri" in (await post(c, "admin/login", 403, password="x"))["error"]
+        ok = await post(c, "admin/login", password=PASSWORD)
+        assert ok["rules"]["rates"]["hamkor"] == RATE and w.device["fails"] == 0
+        for _ in range(5):
+            await post(c, "admin/login", 403, password="x")
+        assert "Parol 5 marta xato" in w.bot.sent[-1][1]
+        assert "Ko'p marta" in (await post(c, "admin/login", 400, password=PASSWORD))["error"]    # to'g'risi ham kutadi
+        w.device["locked_until"] = past()
+        await post(c, "admin/login", password=PASSWORD)
+        w.db.t["bot_kv"] = [r for r in w.db.t["bot_kv"] if r["key"] != "apps_admin"]
+        assert "sozlanmagan" in (await post(c, "admin/login", 400, password=""))["error"]
+    w.run(go)
+
+
+def test_save_rules(w):
+    async def go(c):
+        await join(c, w)
+        await join(c, w, hw=HW2)
+        s = await post(c, "admin/login", password=PASSWORD)
+        rules = {**s["rules"], "base": 0.55, "rates": {**s["rules"]["rates"], "hamkor": 50}}
+        await post(c, "admin/save", 403, token="x.y", rules=rules)
+        await post(c, "admin/save", 403, hw=HW2, token=s["token"], rules=rules)       # boshqa kompyuterda o'tmaydi
+        for bad in ({"base": 5}, {"base": "50"}, {"rates": {}}, {"terms": {**rules["terms"], "hamkor": []}},
+                    {"raise": {**rules["raise"], "hamkor": 10 ** 9}}, {"raised": 0.1}, {"min": True}):
+            await post(c, "admin/save", 400, token=s["token"], rules={**rules, **bad})
+        assert w.db.t["products"][2]["rate"] == RATE               # xato bo'lsa hech narsa yozilmaydi
+        lic = await post(c, "admin/save", token=s["token"], rules=rules)
+        assert lic["rules"]["base"] == 0.55 and lic["rules"]["rates"]["hamkor"] == 50
+        assert [p["rate"] for p in w.db.t["products"]] == [RATE, RATE, 50]
+        await scoring.refresh()                                    # bot ham shu qoidada hisoblaydi
+        assert scoring.BASE_LIMIT == 0.55 and "55%" in scoring.limit_text("hamkor")
+        panel._epoch.update(v=1, at=10 ** 12)                      # /panel_yopish bu kirishni ham yopadi
+        await post(c, "admin/save", 403, token=s["token"], rules=rules)
+    w.run(go)
+
+
+def test_extend_with_password(w):
+    """Parol bilan kirilganda muddat shu joyning o'zida kunlab cho'ziladi, muddati tugagan kompyuterda ham."""
+    async def go(c):
+        await join(c, w)
+        w.device["expires_at"] = past()
+        lic = await post(c, "check")
+        s = await post(c, "admin/login", password=PASSWORD)
+        w.bot.sent.clear()
+        ask = {"token": s["token"], "was": lic["until"]}
+        for bad in (0, 5000, "7", 1.5, True, None):
+            await post(c, "admin/extend", 400, **ask, days=bad)
+        await post(c, "admin/extend", 403, token="x.y", was=lic["until"], days=45)
+        new = await post(c, "admin/extend", **ask, days=45)
+        assert new["state"] == "trial" and 44.9 < (new["until"] - new["now"]) / 86400 <= 45 and new["rules"]
+        assert (await post(c, "admin/extend", **ask, days=45))["until"] == new["until"]      # takroriy so'rov qo'shmaydi
+        assert len(w.bot.sent) == 1 and "45 kunga" in w.bot.sent[0][1]
+        await apps.act(1, "full")
+        assert "doimiy" in (await post(c, "admin/extend", 400, **ask, days=45))["error"]
+        w.device["blocked"] = True
+        await post(c, "admin/extend", 403, **ask, days=45)
+        await post(c, "request", 403)
+    w.run(go)
+
+
+def test_admin_token_lifetime(w, monkeypatch):
+    async def go(c):
+        await join(c, w)
+        s, real = await post(c, "admin/login", password=PASSWORD), wapps.time.time
+        lic = await post(c, "check")
+        monkeypatch.setattr(wapps, "time", NS(time=lambda: real() + 3600, monotonic=wapps.time.monotonic))
+        await post(c, "admin/save", 403, token=s["token"], rules=s["rules"])                 # qoidalar uchun 15 daqiqa
+        await post(c, "admin/extend", token=s["token"], was=lic["until"], days=3)            # internet kech ulangan
+    w.run(go)
+
+
+def test_no_server_key(w):
+    async def go(c):
+        w.db.t["bot_kv"].clear()
+        assert "kalit" not in (await post(c, "check", 503))["error"]
+    w.run(go)
+
+
+def test_panel_and_telegram_buttons(w):
+    log = []
+
+    async def rec(*a, **kw):
+        log.append((a, kw))
+
+    def press(data):
+        msg = NS(edit_reply_markup=rec, edit_text=rec, answer=rec)
+        return side.on_button(NS(data=data, message=msg, answer=rec), w.bot)
+
+    async def go(c):
+        await join(c, w)
+        h = {"Authorization": "Bearer " + panel._sign({"k": "s", "u": HEAD, "exp": 9 ** 11, "e": 0})}
+        d = (await (await c.get("/panel/api/apps", headers=h)).json())["devices"][0]
+        assert d["online"] and d["state"] == "trial" and d["ips"][0]["ip"] == "84.54.1.2" and "hw" not in d
+        r = await c.post("/panel/api/apps", headers=h, json={"id": "1", "action": "block"})
+        assert (await r.json())["devices"][0]["state"] == "blocked"
+        code = (await (await c.post("/panel/api/apps", headers=h, json={"action": "promo", "app": "scoring", "days": "7"})).json())["code"]
+        assert apps.norm_code(code) == code
+        await press("app:open:1")
+        assert apps.state(w.device) == "trial"
+        await press("app:code:1:0")
+        assert w.db.t["app_promos"][-1]["device_id"] == 1 and w.db.t["app_promos"][-1]["days"] is None
+        assert w.db.t["app_promos"][-1]["code"] in w.bot.sent[-1][1]
+        await press("app:full:1")
+        assert apps.state(w.device) == "full"
+        await press("app:block:99")                                # yo'q kompyuter: xato emas, ogohlantirish
+        assert "yo'q" in log[-1][0][0]
+    w.run(go)
+
+
+def test_only_head_admin_presses():
+    f = side.router.callback_query._handler.filters
+    assert any(type(x.callback).__name__ == "IsHeadAdmin" for x in f)
+
+
+def test_rules_survive_db_error(w, monkeypatch):
+    async def go():
+        w.db.t["bot_kv"].append({"key": "scoring_rules", "value": {**scoring_rules.DEFAULT, "base": 0.6}})
+        assert (await scoring_rules.load(True))["base"] == 0.6
+
+        async def broken(*a, **kw):
+            raise apps.DBError("yo'q")
+        monkeypatch.setattr(db, "request", broken)
+        assert (await scoring_rules.load(True))["base"] == 0.6
+    asyncio.run(go())
+
+
+def test_key_is_made_once_by_server(w, monkeypatch):
+    """Kalit yo'q bo'lsa, server o'zi yaratadi; bor bo'lsa yoki boshqa server ulgursa, tegmaydi."""
+    monkeypatch.setattr(apps, "KEY_BITS", 1024)
+    kv = w.db.t["bot_kv"]
+    asyncio.run(apps.ensure_key())
+    assert apps._key["n"] == N                       # borini almashtirmadi
+    kv[:] = [r for r in kv if r["key"] != "apps_key"]
+    apps._key.clear()
+    with pytest.raises(apps.DBError):
+        asyncio.run(apps.signed({"a": 1}))
+    asyncio.run(apps.ensure_key())
+    row = next(r["value"] for r in kv if r["key"] == "apps_key")
+    n, d = int(row["n"], 16), int(row["d"], 16)
+    assert n != N and pow(pow(5, d, n), 65537, n) == 5 and apps._key == {"n": n, "d": d}
+    asyncio.run(apps.signed({"a": 1}))
+    apps._key.clear()                                # ikki server bir vaqtda yaratsa, birinchi yozilgani qoladi
+    real = db.select
+    calls = []
+
+    async def late(*a, **kw):
+        calls.append(1)
+        return [] if len(calls) == 1 else await real(*a, **kw)
+    monkeypatch.setattr(db, "select", late)
+    asyncio.run(apps.ensure_key())
+    assert apps._key["n"] == n and sum(r["key"] == "apps_key" for r in kv) == 1
+    apps._key.clear()
+
+
+def test_no_secrets_in_repo():
+    """Repo ochiq: kalit va parol kodi faqat bazada."""
+    for path in ("core/apps.py", "web/apps.py", "sql/bot_schema.sql"):
+        text = open(os.path.join(ROOT, path), encoding="utf-8").read()
+        import re
+        assert not re.search(r"\b[0-9a-f]{64,}\b", text), path

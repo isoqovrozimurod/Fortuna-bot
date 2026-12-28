@@ -279,8 +279,9 @@ async def vacancies(request: web.Request, uid: int) -> dict:
 @api(staff=True)
 async def scoring_meta(request: web.Request, uid: int) -> dict:
     from handlers import scoring as sc
+    await sc.refresh()
     return {"min": sc.MIN_SUM, "rows": [
-        {"key": k, "title": t, "terms": sc.TERMS[k], "rule": plain(sc.LIMIT_TEXT[k]),
+        {"key": k, "title": t, "terms": sc.TERMS[k], "rule": plain(sc.limit_text(k)),
          "max": {j: sc.max_cap(k, j) for j in (("budjet", "xususiy") if k == "ish_haqi" else ("",))}}
         for k, t in (("pensiya", "Pensiya"), ("ish_haqi", "Ish haqi"), ("hamkor", "Hamkor"))]}
 
@@ -288,6 +289,7 @@ async def scoring_meta(request: web.Request, uid: int) -> dict:
 @api(staff=True)
 async def scoring(request: web.Request, uid: int) -> dict:
     from handlers import scoring as sc
+    await sc.refresh()
     b = await _body(request)
     turi, joy = b.get("type", ""), b.get("job", "")
     if turi not in sc.TERMS:
@@ -314,7 +316,7 @@ async def scoring(request: web.Request, uid: int) -> dict:
     r = sc.calculate_scoring(turi, summa, oylik, mavjud, joy, float(p["rate"]), muddat)
     return {"status": r["status"], "load": round(r["load_pct"] * 100, 1), "income": round(oylik), "extra": r["extra"],
             "ann": round(r["ann_payment_requested"]), "diff": round(r["diff_payment_requested"]),
-            "reason": sc.refusal(r, turi, joy) if r["status"] == "no" else "",
+            "limits": [sc.pct(sc.BASE_LIMIT), sc.pct(sc.RAISED_LIMIT)], "reason": sc.refusal(r, turi, joy) if r["status"] == "no" else "",
             "base": [{"term": t, **v} for t, v in r["max_base"].items()],
             "raised": [{"term": t, **v} for t, v in r["max_raised"].items() if any(v.values())]}
 

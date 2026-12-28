@@ -40,6 +40,11 @@ async def start_server() -> tuple[web.AppRunner, int]:
         cabinet.setup(app)
     except Exception:  # noqa: BLE001
         logger.exception("Foydalanuvchi sahifasi ulanmadi")
+    try:
+        from web import apps
+        apps.setup(app)
+    except Exception:  # noqa: BLE001
+        logger.exception("Dasturlar nazorati ulanmadi")
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

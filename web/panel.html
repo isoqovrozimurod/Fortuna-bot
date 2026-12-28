@@ -126,7 +126,7 @@ function stamp(){$("#upd").textContent="yangilandi "+new Date().toLocaleTimeStri
 new ResizeObserver(()=>{$("#nav").style.top=Math.floor($("header").getBoundingClientRect().height)+"px";}).observe($("header"));
 
 let META=null, VIEW=null, timer=null;
-const TABS=[["dash","📊 Bosh sahifa"],["ads","📸 Reklama"],["contest","🎯 Tanlov"]];
+const TABS=[["dash","📊 Bosh sahifa"],["ads","📸 Reklama"],["contest","🎯 Tanlov"],["apps","🖥 Dasturlar"]];
 function every(ms,fn){clearInterval(timer);timer=setInterval(()=>{if(!document.hidden)fn();},ms);}
 
 async function init(){
@@ -143,7 +143,7 @@ function go(k){
   CUR=k;location.hash=k;document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.k===k));
   const on=$("nav button.on");if(on)$("#nav").scrollLeft=on.offsetLeft-$("#nav").clientWidth/2+on.offsetWidth/2;
   clearInterval(timer);VIEW=null;$("#main").innerHTML='<p class="mute">Yuklanmoqda…</p>';
-  ({dash:Dash,ads:Ads,contest:Contest,settings:Settings}[k]||Table)(k);
+  ({dash:Dash,ads:Ads,contest:Contest,apps:Apps,settings:Settings}[k]||Table)(k);
 }
 window.addEventListener("beforeunload",e=>{if(VIEW&&VIEW.dirty&&VIEW.dirty()){e.preventDefault();e.returnValue="";}});
 
@@ -424,6 +424,53 @@ async function Contest(){
     $("#cq").oninput=e=>{q=e.target.value;table();};
   };
   await load().catch(e=>toast(e.message));every(20000,()=>load().catch(()=>{}));
+}
+
+/* ── Kompyuter dasturlari nazorati ───────────── */
+async function Apps(){
+  VIEW={};let D=null,q="";const CLS={link:"s-mid",full:"s-ok",trial:"s-mid",expired:"s-bad",blocked:"s-bad"};
+  const opts=(l=[])=>[...l,...D.days.map(n=>[`days:${n}`,`⏳ ${n} kun berish`]),...D.days.map(n=>[`promo:${n}`,`🎟 ${n} kunlik promo yuborish`])].map(([v,t])=>`<option value="${v}">${t}</option>`).join("");
+  const table=()=>{
+    const s=q.toLowerCase(),rows=D.devices.filter(d=>!s||[d.pc,d.win_user,d.branch,d.user,d.phone,d.username,d.user_id,d.app,d.ip,...d.ips.map(x=>x.ip)].join(" ").toLowerCase().includes(s));
+    $("#at").innerHTML=`<table><thead><tr><th class="stick">Kompyuter</th>${["Dastur","Kim ishlatadi","IP manzillar","Oxirgi faollik","Holati","Amal"].map(x=>`<th>${x}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(d=>`<tr><td class="stick"><b>${esc(d.pc)||"nomsiz"}</b><div class="mute">№${d.id} · ${esc(d.win_user)}</div></td>
+      <td>${esc(d.app)} <span class="tag">${esc(d.version)}</span><div class="mute">${esc(d.os)}</div></td><td>${d.user_id?`<b>${esc(d.user)}</b><div class="nw">${esc(d.phone)}</div>`:'<span class="no">ro\'yxatdan o\'tmagan</span>'}<div class="mute">${esc(d.branch)}</div></td>
+      <td class="nw">${d.ips.slice(0,3).map((x,i)=>`<div class="${i?"mute":""}" title="Oxirgi: ${esc(x.at)}">${esc(x.ip)}</div>`).join("")}${d.ips.length>3?`<span class="mute" title="${esc(d.ips.map(x=>x.ip+"  "+x.at).join("\n"))}">yana ${d.ips.length-3} ta</span>`:""}</td>
+      <td class="nw">${d.online?'<span class="chip">Hozir ishlayapti</span>':esc(d.last)}<div class="mute">birinchi: ${esc(d.first)}</div></td>
+      <td><span class="st ${CLS[d.state]}">${esc(d.label)}</span>${d.until?`<div class="mute nw">${esc(d.until)}</div>`:""}${d.ask==="wait"?'<div><span class="st s-mid">🎟 Promo so\'rayapti</span></div>':""}</td>
+      <td><select data-id="${d.id}" aria-label="Amal"><option value="">Tanlang…</option>${d.state!=="full"?'<option value="full">✅ Doimiy ruxsat</option>':""}${d.user_id?opts([["promo","🎟 Doimiy promo kod yuborish"]]):""}
+      ${d.state==="blocked"?'<option value="open">🔓 Ochish</option>':'<option value="block">🚫 Bloklash</option>'}</select></td></tr>`).join("")||'<tr><td colspan="7" class="mute">Mos kompyuter yo\'q</td></tr>'}</tbody></table>`;
+  };
+  const draw=()=>{
+    const n=f=>D.devices.filter(f).length;
+    $("#main").innerHTML=`<div class="kpis"><div class="kpi"><b>${D.devices.length}</b><span>Kompyuter</span></div><div class="kpi"><b>${n(d=>d.online)}</b><span>Hozir ishlayapti</span></div>
+      <div class="kpi"><b>${n(d=>d.state==="expired")}</b><span>Muddati tugagan</span></div><div class="kpi"><b>${n(d=>d.state==="blocked")}</b><span>Bloklangan</span></div></div>
+      <div class="card"><h3>🎟 Promo kod</h3><p class="mute" style="margin-top:0">Kod bir marta, birinchi kiritgan kompyuterda ishlaydi. Faolsizlantirilsa, o'sha kompyuterdagi ruxsat ham to'xtaydi.</p>
+      <div class="bar"><select id="pa" aria-label="Dastur">${D.apps.map(a=>`<option value="${esc(a.key)}">${esc(a.title)}</option>`).join("")}</select>
+      <select id="pd" aria-label="Muddat">${D.days.map(x=>`<option value="${x}" ${x===D.standard?"selected":""}>${x} kun</option>`).join("")}<option value="">Doimiy</option></select><button class="btn pri" id="pn">Kod yaratish</button></div>
+      ${D.promos.length?`<div class="wrap db" style="max-height:300px;margin-top:12px"><table><thead><tr>${["Kod","Dastur","Muddati","Holati","Amal"].map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${D.promos.map(p=>`<tr>
+      <td class="nw"><b style="font-family:Consolas,monospace;user-select:all">${esc(p.code)}</b></td><td>${esc(p.app)}${p.device?` <span class="mute">№${p.device}</span>`:""}</td><td class="nw">${p.days?p.days+" kun":"Doimiy"}</td>
+      <td class="nw"><span class="st ${{wait:"s-mid",used:"s-ok",off:"s-bad",late:"s-bad"}[p.state]}">${{wait:"Kiritilishi kutilmoqda",used:"Ishlatilgan",off:"Faolsizlantirilgan",late:"Kiritish muddati o'tgan"}[p.state]}</span><div class="mute">${p.used?esc(p.used):esc(p.until)+" gacha"}</div></td>
+      <td><select data-code="${esc(p.code)}" aria-label="Kod amali"><option value="">Tanlang…</option>${D.days.slice().reverse().map(x=>`<option value="more:${x}">➕ ${x} kun cho'zish</option>`).join("")}${p.state==="off"?"":'<option value="off">⛔️ Faolsizlantirish</option>'}</select></td></tr>`).join("")}</tbody></table></div>`:'<p class="mute">Hali kod yaratilmagan</p>'}</div>
+      <div class="bar"><input type="search" id="aq" placeholder="🔎 Kompyuter, ism, telefon, IP" value="${esc(q)}"></div><div class="wrap db" id="at"></div>`;
+    table();
+    $("#aq").oninput=e=>{q=e.target.value;table();};
+    $("#pn").onclick=async()=>{try{const r=await api("apps",{method:"POST",body:{action:"promo",app:$("#pa").value,days:$("#pd").value}});toast("✅ "+r.code);await load(true);}catch(e){toast("❌ "+e.message);}};
+    $("#main").onchange=async e=>{
+      const code=e.target.dataset.code;
+      if(code&&e.target.value){const [action,days]=e.target.value.split(":"),say=e.target.selectedOptions[0].textContent;
+        if(!confirm(`${say}: ${code}?`)){e.target.value="";return;}
+        try{D=await api("apps",{method:"POST",body:{code,action,days}});toast("✅ Bajarildi");}catch(er){toast("❌ "+er.message);}return draw();}
+      const id=e.target.dataset.id,[action,days]=e.target.value.split(":");if(!id||!action)return;
+      const d=D.devices.find(x=>String(x.id)===id),say=e.target.selectedOptions[0].textContent;
+      if(!confirm(`${say}: ${d.pc} (№${id})?`)){e.target.value="";return;}
+      try{D=await api("apps",{method:"POST",body:{id,action,days}});if(D.code)D=await api("apps");toast("✅ Bajarildi");}catch(er){toast("❌ "+er.message);}draw();
+    };
+  };
+  const load=async force=>{
+    const f=document.activeElement;if(!force&&f&&["SELECT","INPUT"].includes(f.tagName))return;
+    D=await api("apps");stamp();draw();};
+  await load(true).catch(e=>toast(e.message));every(20000,()=>load().catch(()=>{}));
 }
 
 /* ── Sozlamalar ──────────────────────────────── */

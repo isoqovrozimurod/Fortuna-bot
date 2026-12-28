@@ -45,6 +45,7 @@ input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:
 .btn{border:0;border-radius:10px;background:var(--blue);color:var(--on);font-weight:700;padding:13px 18px;cursor:pointer;
 text-decoration:none;display:inline-block;text-align:center}
 .btn:disabled{opacity:.55;cursor:default}.btn.alt{background:var(--soft);color:var(--blue)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .link{border:0;background:none;color:var(--blue);font-weight:600;padding:8px 0;cursor:pointer}
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .gate{border:1px solid var(--blue);border-radius:12px;padding:14px}.gate .pre{margin:4px 0 12px;color:var(--mute)}.gate>a{display:inline-block;margin-top:12px;font-weight:600}
@@ -191,9 +192,9 @@ function verdict(r){
   const out=[el("div",{cls:"verdict "+v[0]},el("b",{},v[1]),v[2]),
     el("div",{cls:"sum"},[["Qarz yuki",String(r.load).replace(".",",")+"%"],["Oylik daromad",fmt(r.income)],["Annuitet to'lov",fmt(r.ann)],["Differensial, 1-oy",fmt(r.diff)]]
       .map(([a,b])=>el("div",{},el("span",{},a),el("b",{},b)))),
-    el("div",{cls:"card"},el("h2",{},"Eng katta summa (50% gacha)"),table(["Muddat","Annuitet","Differensial"],r.base.map(x=>[x.term+" oy",fmt(x.ann),fmt(x.diff)])))];
+    el("div",{cls:"card"},el("h2",{},`Eng katta summa (${r.limits[0]} gacha)`),table(["Muddat","Annuitet","Differensial"],r.base.map(x=>[x.term+" oy",fmt(x.ann),fmt(x.diff)])))];
   const c=x=>x?fmt(x[0])+" (+"+fmt(x[1])+")":"—";
-  if(r.raised.length)out.push(el("div",{cls:"card"},el("h2",{},"Qo'shimcha daromad bilan (75% gacha)"),
+  if(r.raised.length)out.push(el("div",{cls:"card"},el("h2",{},`Qo'shimcha daromad bilan (${r.limits[1]} gacha)`),
     table(["Muddat","Annuitet","Differensial"],r.raised.map(x=>[x.term+" oy",c(x.ann),c(x.diff)])),el("p",{cls:"mute"},"Qavsda: oyiga kerakli qo'shimcha daromad, so'm.")));
   return out}
 
@@ -240,9 +241,30 @@ async function branches(){
   return[el("h1",{},"Filiallar"),el("p",{cls:"lead"},"Jami "+d.rows.length+" ta. Yagona raqam: ",t?el("a",{href:"tel:"+t},d.call_center):d.call_center),
     el("div",{cls:"seg",role:"group","aria-label":"Ko'rinish"},tabs.list,tabs.map),list,mapWrap]}
 
+/* Dollar kalkulyatori: ikkala katakka ham yozish mumkin, ikkinchisi o'zi hisoblanadi */
+function dollar(rows){
+  let sell=true,from="usd";
+  const usd=el("input",{inputmode:"decimal",autocomplete:"off",maxlength:"14"}),sum=money("sum","0"),bank=el("select"),
+    rate=el("p",{cls:"mute",role:"status"}),num=i=>parseFloat(i.value.replace(/\s/g,"").replace(",","."))||0,
+    cents=n=>{const c=Math.round(n*100);return fmt(Math.floor(c/100))+(c%100?","+String(c%100).padStart(2,"0"):"")},
+    price=r=>sell?r.buy:r.sell,btn={};
+  const draw=()=>{
+    const list=rows.filter(price),top=(sell?Math.max:Math.min)(...list.map(price)),best=list.filter(r=>price(r)===top),r=list.find(x=>x.bank===bank.value)||best[0];
+    if(from==="usd")sum.value=num(usd)?fmt(num(usd)*price(r)):"";else usd.value=num(sum)?cents(num(sum)/price(r)):"";
+    rate.textContent="1 $ = "+fmt(price(r))+" so'm. "+(price(r)===top?"Eng foydali kurs: ":r.bank+". Eng foydalisi "+fmt(top)+" so'm: ")+best.map(b=>b.bank).join(", ")+"."};
+  const pick=s=>{sell=s;btn.a.setAttribute("aria-pressed",s);btn.b.setAttribute("aria-pressed",!s);const keep=bank.value;
+    bank.replaceChildren(el("option",{value:""},"Eng foydali kurs"),...rows.filter(price).map(r=>el("option",{value:r.bank},r.bank+": "+fmt(price(r)))));
+    bank.value=keep;if(bank.selectedIndex<0)bank.value="";draw()};
+  btn.a=el("button",{type:"button",onclick:()=>pick(true)},"Dollar sotaman");btn.b=el("button",{type:"button",onclick:()=>pick(false)},"Dollar olaman");
+  usd.addEventListener("input",()=>{const end=usd.value.length-usd.selectionStart,[a,...b]=usd.value.replace(/\./g,",").replace(/[^\d,]/g,"").split(",");
+    usd.value=a.replace(/^0+(?=\d)/,"").replace(/\B(?=(\d{3})+$)/g," ")+(b.length?","+b.join("").slice(0,2):"");
+    const p=Math.max(usd.value.length-end,0);usd.setSelectionRange(p,p);from="usd";draw()});
+  sum.addEventListener("input",()=>{from="sum";draw()});bank.onchange=draw;usd.value="100";pick(true);
+  return el("div",{cls:"card"},el("h2",{},"Dollar kalkulyatori"),el("div",{cls:"seg",role:"group","aria-label":"Amal"},btn.a,btn.b),
+    el("form",{onsubmit:e=>e.preventDefault()},el("div",{cls:"pair"},field("Dollar, $","",usd),field("So'm","",sum)),field("Bank","",bank)),rate)}
 async function rates(){const d=await api("rates");
   return[el("h1",{},"Dollar kursi"),el("p",{cls:"lead"},d.old?"Manba sayt hozir javob bermayapti. Kurslar "+d.date+" holatiga (aniq.uz).":d.date+". Manba: aniq.uz"),d.rows.length?el("div",{cls:"card"},
-    table(["Bank","Sotib olish","Sotish"],d.rows.map(r=>[r.bank,fmt(r.buy),fmt(r.sell)]))):el("p",{cls:"mute"},"Kurslar hozircha topilmadi.")]}
+    table(["Bank","Sotib olish","Sotish"],d.rows.map(r=>[r.bank,fmt(r.buy),fmt(r.sell)]))):el("p",{cls:"mute"},"Kurslar hozircha topilmadi."),d.rows.some(r=>r.buy)&&d.rows.some(r=>r.sell)&&dollar(d.rows)].filter(Boolean)}
 
 async function invite(){const d=await api("invite");
   return[el("h1",{},"Referal silka"),el("p",{cls:"lead"},d.admin?"Sizda hisoblashlar cheklanmagan.":"Havolangiz orqali botga kelgan har bir yangi odam uchun +"+d.per_ref+" hisoblash, har "+d.step+" kishida yana +"+d.step_bonus+"."),

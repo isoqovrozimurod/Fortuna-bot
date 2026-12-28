@@ -1,7 +1,7 @@
 """/panel — bosh admin uchun web panelga bir martalik kirish havolasi.
 /panel_yopish — barcha ochiq panel seanslarini darhol bekor qiladi.
 Bu buyruqlar faqat ADMIN_ID ga ishlaydi va boshqalarning menyusida ko'rinmaydi.
-/web — hamma uchun: bosh adminga shu panel, boshqalarga o'z sahifasi (web/cabinet.py). Menyuda ataylab ko'rsatilmaydi.
+/web — hamma uchun: bosh adminga shu panel va ikki xil ko'rish rejimi, boshqalarga o'z sahifasi (web/cabinet.py). Menyuda ataylab ko'rsatilmaydi.
 """
 from __future__ import annotations
 
@@ -41,11 +41,17 @@ async def cmd_web(msg: Message):
     if not base:
         return await msg.answer("❗ Web sahifa hozircha ishlamayapti. Birozdan keyin qayta urinib ko'ring.")
     head = is_head_admin(uid)
-    link = await panel.login_link(base) if head else await cabinet.login_link(base, uid)
-    await msg.answer(("🔐 <b>Boshqaruv paneli</b>" if head else "🌐 <b>Fortuna Biznes web sahifasi</b>")
-                     + "\n\nTugma <b>5 daqiqa</b> ishlaydi va <b>bir marta</b> ochiladi. Kirgandan keyin sahifa 12 soat ochiq turadi.\n"
+    if head:            # har tugmaga alohida bir martalik havola
+        rows = [("🔐 Boshqaruv paneli", await panel.login_link(base)),
+                ("👤 Oddiy odam ko'rinishi", await cabinet.login_link(base, uid, "odam")),
+                ("🛡 Xodim ko'rinishi", await cabinet.login_link(base, uid, "xodim"))]
+    else:
+        rows = [("🌐 Brauzerda ochish", await cabinet.login_link(base, uid))]
+    await msg.answer("🌐 <b>Fortuna Biznes web sahifasi</b>"
+                     + ("\n\n👤 va 🛡 — odamlar va xodimlar nimani ko'rishini tekshirish uchun: hisoblashlar soni sarflanmaydi." if head else "")
+                     + f"\n\n{'Har bir tugma' if head else 'Tugma'} <b>5 daqiqa</b> ishlaydi va <b>bir marta</b> ochiladi. Kirgandan keyin sahifa 12 soat ochiq turadi.\n"
                        "Havola faqat siz uchun, uni boshqalarga yubormang.",
-                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[Btn(text="🌐 Brauzerda ochish", url=link)]]),
+                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[Btn(text=t, url=u)] for t, u in rows]),
                      protect_content=True)
 
 

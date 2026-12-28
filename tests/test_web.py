@@ -68,11 +68,16 @@ class World:
 
         async def number(*a):
             return 3
+
+        async def limits():
+            return 1, 3
         for mod in (panel, cabinet):
             mp.setattr(mod, "epoch", epoch)
         mp.setattr(cabinet, "staff_ids", staff_ids)
         mp.setattr(cabinet, "is_staff", is_staff)
         mp.setattr(cabinet, "is_admin", lambda u: u == HEAD)
+        mp.setattr(cabinet, "is_head_admin", lambda u: u == HEAD)
+        mp.setattr(cabinet.referral, "limits", limits)
         mp.setattr(cabinet.db, "select", select)
         for k, v in (("products", products), ("product", product), ("branches", branches), ("get", get)):
             mp.setattr(content, k, v)
@@ -91,9 +96,9 @@ class World:
                 return await fn(c)
         return asyncio.run(go())
 
-    async def enter(self, c, uid):
+    async def enter(self, c, uid, view=""):
         """Havolani ochadi va seans sarlavhasini qaytaradi (cookie Secure: http sinovda o'zimiz qo'yamiz)."""
-        r = await c.get((await cabinet.login_link("", uid)), allow_redirects=False)
+        r = await c.get((await cabinet.login_link("", uid, view)), allow_redirects=False)
         assert r.status == 303 and r.headers["Location"] == "/web"
         ck = r.cookies[cabinet.COOKIE]
         assert ck["httponly"] and ck["secure"] and ck["path"] == "/web" and ck["samesite"] == "Lax"
@@ -283,9 +288,42 @@ def test_command_by_role(w, monkeypatch):
         sent.append(buttons(kw["reply_markup"]))
     for uid in (USER, STAFF, HEAD):
         asyncio.run(hpanel.cmd_web(NS(from_user=NS(id=uid), answer=answer)))
-    assert [len(s) for s in sent] == [1, 1, 1]
-    assert [s[0].split("?")[0] for s in sent] == ["https://x.uz/web", "https://x.uz/web", "https://x.uz/panel"]
+    assert [[u.split("?")[0] for u in s] for s in sent] == [["https://x.uz/web"], ["https://x.uz/web"], ["https://x.uz/panel"] + ["https://x.uz/web"] * 2]
+    assert [cabinet._decode(u.split("t=")[1])["v"] for u in sent[2][1:]] == ["odam", "xodim"]
     assert [cabinet._decode(s[0].split("t=")[1])["u"] for s in sent] == [USER, STAFF, HEAD]
+
+
+def test_head_admin_view_modes(w):
+    async def go(c):
+        for view, like, staff in (("odam", USER, False), ("xodim", STAFF, True)):
+            h, real = await w.enter(c, HEAD, view), await w.enter(c, like)
+            get = lambda name, h=h: c.get(f"/web/api/{name}", headers=h)  # noqa: E731
+            me = await (await get("me")).json()
+            assert me["view"] and me["staff"] is staff and me["role"] == ("Xodim" if staff else "")
+            assert (await get("scoring")).status == (200 if staff else 403)
+            for name in ("products", "branches", "contact", "vacancies"):       # aynan o'sha odamdagidek javob
+                assert await (await get(name)).json() == await (await get(name, real)).json(), name
+            assert "Maxfiy" not in await (await get("branches")).text()
+            left = w.left
+            r = await c.post("/web/api/free", headers=h, json={"amount": "10000000", "months": "12", "rate": "20"})
+            assert (await r.json())["left"] == 0 and w.left == left                 # sarflanmadi
+            inv = await (await get("invite")).json()
+            assert inv["left"] == 1 and inv["admin"] is False
+        me = await (await c.get("/web/api/me", headers=await w.enter(c, USER))).json()
+        assert me["view"] == ""
+    w.run(go)
+
+
+def test_view_mode_only_for_head(w):
+    async def go(c):
+        for uid in (USER, STAFF):
+            assert (await c.get(await cabinet.login_link("", uid, "xodim"), allow_redirects=False)).status == 403
+            tok = cabinet._sign({"k": "ws", "u": uid, "v": "xodim", "exp": 9 ** 11, "e": 0})
+            assert (await c.get("/web/api/me", headers={"Cookie": f"{cabinet.COOKIE}={tok}"})).status == 401
+        assert (await c.get(await cabinet.login_link("", HEAD, "boshqa"), allow_redirects=False)).status == 403
+        h = await w.enter(c, HEAD, "odam")
+        assert (await c.get("/panel", headers=h)).status == 404                    # ko'rish rejimi panelga ochmaydi
+    w.run(go)
 
 
 def test_panel_buttons_have_own_links(w, monkeypatch):

@@ -6,6 +6,7 @@ Bosh admin paneliga (/panel) aloqasi yo'q: havola va seans turi boshqa ("wl"/"ws
   • Cheklovlar botdagidek: kalkulyator limiti umumiy, filial boshqaruvchisi ma'lumoti faqat adminlarga beriladi.
   • Kredit foizi hech qachon yuborilmaydi: hisob shu yerda bajariladi, natija botdagi jadvalning o'zi.
   • /panel_yopish bu seanslarni ham yopadi.
+  • Ko'rish rejimi ("v"): bosh admin sahifani oddiy odam yoki xodim ko'zi bilan ko'radi. Belgi faqat bosh adminda ishlaydi.
 """
 from __future__ import annotations
 
@@ -23,7 +24,7 @@ from aiohttp import web
 from PIL import Image
 
 from core import content, loan, referral, runtime
-from core.auth import is_admin, is_staff, staff_ids
+from core.auth import is_admin, is_head_admin, is_staff, staff_ids
 from core.config import TZ
 from core.db import DBError, db
 from web.panel import LOGIN_TTL, SESSION_TTL, _b64, _decode, _not_found, _sign, epoch
@@ -46,20 +47,25 @@ font:17px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;background:#f2f5fa;color:#1
 @media(prefers-color-scheme:dark){body{background:#10151d;color:#e8edf5}p{color:#9aa7b8}}</style>
 <div><b>Havola eskirgan yoki ishlatilgan</b><p>Botga <b>/web</b> deb yozing, yangi havola keladi.</p></div></html>"""
 _used: dict[str, float] = {}
+VIEWS = {"odam": "oddiy odam", "xodim": "xodim"}
 
 
 # ── Kirish ────────────────────────────────────────────────────────────────
-async def login_link(base_url: str, uid: int) -> str:
-    """Bot /web buyrug'ida chaqiradi."""
-    tok = _sign({"k": "wl", "u": uid, "exp": int(time.time()) + LOGIN_TTL, "e": await epoch(), "n": _b64(os.urandom(9))})
+async def login_link(base_url: str, uid: int, view: str = "") -> str:
+    """Bot /web buyrug'ida chaqiradi. view — bosh admin uchun ko'rish rejimi (VIEWS)."""
+    tok = _sign({"k": "wl", "u": uid, "v": view, "exp": int(time.time()) + LOGIN_TTL, "e": await epoch(), "n": _b64(os.urandom(9))})
     return f"{base_url.rstrip('/')}/web?t={tok}"
 
 
-async def _uid(token: str | None, kind: str) -> int | None:
+async def _who(token: str | None, kind: str) -> tuple[int, str] | None:
+    """(ID, ko'rish rejimi) yoki None."""
     data = _decode(token) if token else None
     if not data or data.get("k") != kind or data.get("exp", 0) < time.time() or data.get("e") != await epoch():
         return None
-    return data["u"]
+    uid, view = data["u"], data.get("v") or ""
+    if view and (view not in VIEWS or not is_head_admin(uid)):
+        return None
+    return uid, view
 
 
 def _expired() -> web.Response:
@@ -73,23 +79,23 @@ def _to_page() -> web.Response:
 
 async def page(request: web.Request) -> web.StreamResponse:
     t, cookie = request.query.get("t"), request.cookies.get(COOKIE)
-    current = await _uid(cookie, "ws")
+    current = await _who(cookie, "ws")
     if not t:
         if current:
             return web.Response(text=HTML.read_text(encoding="utf-8"), content_type="text/html", headers=HEADERS)
         return _expired() if cookie and _decode(cookie) else _not_found()     # begona odam sahifa borligini bilmaydi
     if not _decode(t):
         return _not_found()
-    uid, now = await _uid(t, "wl"), time.time()
-    if not uid or t in _used:
-        if uid and uid == current:              # havola shu brauzerda ochilgan edi: qayta bosilsa ham kiraveradi
+    who, now = await _who(t, "wl"), time.time()
+    if not who or t in _used:
+        if who and who == current:              # havola shu brauzerda ochilgan edi: qayta bosilsa ham kiraveradi
             return _to_page()
         return _expired()
     for k in [k for k, v in _used.items() if v < now]:
         _used.pop(k)
     _used[t] = now + LOGIN_TTL
     resp = _to_page()
-    resp.set_cookie(COOKIE, _sign({"k": "ws", "u": uid, "exp": int(now) + SESSION_TTL, "e": await epoch()}),
+    resp.set_cookie(COOKIE, _sign({"k": "ws", "u": who[0], "v": who[1], "exp": int(now) + SESSION_TTL, "e": await epoch()}),
                     max_age=COOKIE_AGE, httponly=True, secure=True, samesite="Lax", path="/web")
     return resp
 
@@ -99,10 +105,13 @@ def api(staff: bool = False):
     def wrap(handler):
         @wraps(handler)
         async def run(request: web.Request) -> web.Response:
-            uid = await _uid(request.cookies.get(COOKIE), "ws")
-            if not uid:
+            who = await _who(request.cookies.get(COOKIE), "ws")
+            if not who:
                 return web.json_response({"error": "Seans tugagan"}, status=401, headers=HEADERS)
-            if staff and not await is_staff(uid):
+            uid, view = who
+            request["view"], request["admin"] = view, not view and is_admin(uid)
+            request["staff"] = view == "xodim" if view else await is_staff(uid)
+            if staff and not request["staff"]:
                 return web.json_response({"error": "Bu bo'lim faqat xodimlar uchun"}, status=403, headers=HEADERS)
             if request.method != "GET" and request.content_type != "application/json":      # begona saytdan yozib bo'lmasin
                 return web.json_response({"error": "So'rov turi noto'g'ri"}, status=415, headers=HEADERS)
@@ -131,10 +140,12 @@ def plain(text) -> str:
 
 
 # ── Ma'lumotlar ───────────────────────────────────────────────────────────
-async def _left(uid: int) -> int | None:
+async def _left(request: web.Request, uid: int) -> int | None:
     """Kalkulyatorda qolgan imkoniyat; None — cheklovsiz (admin) yoki aniqlab bo'lmadi."""
-    if is_admin(uid):
+    if request["admin"]:
         return None
+    if request["view"]:                         # yangi kelgan odamdagidek
+        return (await referral.limits())[0]
     try:
         return max(await referral.remaining(uid), 0)
     except DBError as e:
@@ -145,9 +156,9 @@ async def _left(uid: int) -> int | None:
 @api()
 async def me(request: web.Request, uid: int) -> dict:
     rows = await db.select("bot_users", select="first_name", id=f"eq.{uid}")
-    staff = await is_staff(uid)
-    return {"name": rows[0]["first_name"] if rows else "", "staff": staff, "bot": runtime.bot_username,
-            "role": "Admin" if is_admin(uid) else "Xodim" if staff else ""}
+    staff = request["staff"]
+    return {"name": rows[0]["first_name"] if rows else "", "staff": staff, "bot": runtime.bot_username, "view": VIEWS.get(request["view"], ""),
+            "role": "Admin" if request["admin"] else "Xodim" if staff else ""}
 
 
 @api()
@@ -206,7 +217,7 @@ async def free(request: web.Request, uid: int) -> dict:
     if rate is None or not 0 < rate < 200:
         raise ValueError("Foizni to'g'ri kiriting (masalan: 20 yoki 17.5)")
     tables = _tables(amount, rate, months)              # avval hisob: xato bo'lsa imkoniyat sarflanmaydi
-    left = await referral.consume(uid)
+    left = max(await _left(request, uid) - 1, 0) if request["view"] else await referral.consume(uid)     # ko'rish rejimida sarflanmaydi
     if left < 0:
         raise ValueError("Hisoblash imkoniyatlaringiz tugadi. Do'stingizni taklif qilsangiz, yangisi qo'shiladi")
     return {"title": f"{loan.fmt(amount)} so'm, {months} oy, {rate:g}%", "left": left if left < 10 ** 6 else None, **tables}
@@ -215,9 +226,9 @@ async def free(request: web.Request, uid: int) -> dict:
 @api()
 async def invite(request: web.Request, uid: int) -> dict:
     _, per_ref = await referral.limits()
-    if is_admin(uid) or uid in await staff_ids():
+    if request["view"] == "xodim" or not request["view"] and (request["admin"] or uid in await staff_ids()):
         per_ref = await referral.admin_bonus()
-    return {"left": await _left(uid), "admin": is_admin(uid), "invited": await referral.invited_count(uid),
+    return {"left": await _left(request, uid), "admin": request["admin"], "invited": await referral.invited_count(uid),
             "per_ref": per_ref, "step": referral.STEP, "step_bonus": await referral.step_bonus(),
             "link": referral.link(uid), "share": referral.share_url(uid)}
 
@@ -228,7 +239,7 @@ BRANCH_FULL = ("district", "manager", "manager_phone", "office_phone", "responsi
 
 @api()
 async def branches(request: web.Request, uid: int) -> dict:
-    keys = BRANCH + (BRANCH_FULL if is_admin(uid) else ())
+    keys = BRANCH + (BRANCH_FULL if request["admin"] else ())
     rows = []
     for b in await content.branches():
         row = {k: str(b[k]) for k in keys if b.get(k)}

@@ -19,6 +19,7 @@ a{color:var(--blue)}
 [hidden]{display:none!important}
 header{background:var(--card);border-bottom:1px solid var(--line)}
 .top{max-width:1080px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
+#view{margin:0;padding:8px 16px;text-align:center;font-size:14px;font-weight:600;background:var(--soft);color:var(--blue)}
 .logo{background:#fff;border-radius:8px;padding:4px;flex:none}.logo img{display:block;height:34px;width:auto}
 .top b{display:block;line-height:1.2}.who{flex:1;min-width:0}
 .who span{color:var(--mute);font-size:14px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -89,6 +90,7 @@ nav{flex-direction:column;padding:20px 8px 20px 16px}main{padding:12px 16px 60px
 <body>
 <header hidden><div class="top"><div class="logo"><img src="/web/logo.png" width="49" height="34" alt=""></div>
 <div class="who"><b>Fortuna Biznes</b><span id="who"></span></div><button class="link" id="out">Chiqish</button></div></header>
+<p id="view" hidden></p>
 <div class="shell" hidden><nav aria-label="Bo'limlar"></nav><main id="main" tabindex="-1"></main></div>
 <div id="lock" hidden><div><h1>Seans tugagan</h1><p class="lead">Botga <b>/web</b> deb yozing, yangi havola keladi.</p></div></div>
 <script>
@@ -102,7 +104,7 @@ function el(tag,props,...kids){const n=document.createElement(tag);
 const fmt=n=>String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g," ");
 const main=$("#main");let me={},cache={},turn=0;
 
-function lock(){document.querySelector("header").hidden=true;$(".shell").hidden=true;$("#lock").hidden=false}
+function lock(){document.querySelector("header").hidden=$("#view").hidden=true;$(".shell").hidden=true;$("#lock").hidden=false}
 async function api(name,body){
   let r;try{r=await fetch("/web/api/"+name,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})}
   catch{throw new Error("Internet aloqasi yo'q. Qayta urinib ko'ring.")}
@@ -267,6 +269,7 @@ async function route(){
   let kids;try{kids=await PAGES[key][1](arg)}catch(e){kids=[el("p",{cls:"err",role:"alert"},e.message),el("button",{cls:"btn alt",onclick:route},"Qayta urinish")]}
   if(mine===turn){main.replaceChildren(...kids.filter(Boolean));scrollTo(0,0)}}
 (async()=>{try{me=await api("me")}catch(e){if($("#lock").hidden){$(".shell").hidden=false;main.replaceChildren(el("p",{cls:"err"},e.message))}return}
+  if(me.view){$("#view").textContent="Ko'rish rejimi: "+me.view+" sahifasi. Hisoblashlar soni sarflanmaydi.";$("#view").hidden=false}
   $("#who").textContent=[me.name,me.role].filter(Boolean).join(" · ");
   $("nav").append(...Object.entries(PAGES).filter(([,p])=>!p[2]||me.staff).map(([k,p])=>el("a",{href:"#"+k},p[0])));
   $("#out").onclick=async()=>{try{await api("logout",{})}catch{}lock();$("#lock h1").textContent="Sahifadan chiqdingiz"};

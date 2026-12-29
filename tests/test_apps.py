@@ -513,12 +513,16 @@ def test_new_version(w, monkeypatch, tmp_path):
     monkeypatch.setattr(apps, "RELEASES", tmp_path)
 
     async def go(c):
-        apps.release.cache_clear()
+        apps.releases.cache_clear()
         assert "update" not in await post(c, "check") and (await c.get("/app/v1/file/scoring")).status == 404
         for name, body in (("scoring-1.9.0.exe", b"eski"), ("scoring-1.10.0.exe", b"yangi"), ("scoring-2.exe", b"x"), ("boshqa-9.0.0.exe", b"y")):
             (tmp_path / name).write_bytes(body)
-        apps.release.cache_clear()
-        assert (await post(c, "check"))["update"] == {"version": "1.10.0", "sha256": hashlib.sha256(b"yangi").hexdigest()}
+        apps.releases.cache_clear()
+        lic, sha = await post(c, "check"), lambda b: hashlib.sha256(b).hexdigest()
+        assert lic["update"] == {"version": "1.10.0", "sha256": sha(b"yangi")}
+        assert lic["releases"] == [lic["update"], {"version": "1.9.0", "sha256": sha(b"eski")}]      # oldingisiga qaytish uchun
+        assert await (await c.get("/app/v1/file/scoring?v=1.9.0")).read() == b"eski"
+        assert (await c.get("/app/v1/file/scoring?v=1.0.0")).status == 404
         r = await c.get("/app/v1/file/scoring")
         assert r.status == 200 and await r.read() == b"yangi" and "scoring-1.10.0.exe" in r.headers["Content-Disposition"]
         for bad in ("..%2F..%2Fmain", "yoq", "SCORING"):
@@ -526,7 +530,7 @@ def test_new_version(w, monkeypatch, tmp_path):
     try:
         w.run(go)
     finally:
-        apps.release.cache_clear()
+        apps.releases.cache_clear()
 
 
 def test_no_secrets_in_repo():

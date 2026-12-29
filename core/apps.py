@@ -106,16 +106,15 @@ async def signed(payload: dict) -> dict:
     return {"data": base64.b64encode(data).decode(), "sig": base64.b64encode(rsa_sign(data, _key["n"], _key["d"])).decode()}
 
 
-# ── Dasturning yangi versiyasi ────────────────────────────────────────────
+# ── Dasturning versiyalari ────────────────────────────────────────────────
 @lru_cache
-def release(key: str) -> dict | None:
-    """Eng yangi .exe: versiyasi, SHA-256 i va fayl yo'li. Kod imzolangan javobda boradi, dastur yuklangan faylni shu bilan tekshiradi."""
+def releases(key: str) -> list[dict]:
+    """Serverdagi .exe lar, yangisi birinchi: versiyasi, SHA-256 i va fayl yo'li. Kodlar imzolangan javobda boradi,
+    dastur yuklangan faylni shu bilan tekshiradi. Eskisi ham tursin: xodim oldingi versiyaga qaytishi mumkin."""
     found = [(tuple(map(int, m[1].split("."))), p) for p in RELEASES.glob(f"{key}-*.exe")
              if (m := re.fullmatch(re.escape(key) + r"-(\d+\.\d+\.\d+)\.exe", p.name))]
-    if not found:
-        return None
-    ver, path = max(found)
-    return {"version": ".".join(map(str, ver)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "path": path}
+    return [{"version": ".".join(map(str, ver)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "path": path}
+            for ver, path in sorted(found, reverse=True)[:5]]
 
 
 # ── Kompyuterlar ──────────────────────────────────────────────────────────
@@ -206,8 +205,8 @@ async def license_for(a: dict, d: dict, nonce: str) -> dict:
     out = {"v": 1, "app": a["key"], "hw": d["hw"], "nonce": nonce, "id": d["id"], "state": st, "now": t,
            "until": until_of(d), "offline": t + a["offline_days"] * 86400,
            "servers": a.get("servers") or [], "user": full_name(await owner(d)), "ask": d["ask"], "offer": await offer(d)}
-    if r := await asyncio.to_thread(release, a["key"]):
-        out["update"] = {"version": r["version"], "sha256": r["sha256"]}
+    if rows := [{k: r[k] for k in ("version", "sha256")} for r in await asyncio.to_thread(releases, a["key"])]:
+        out |= {"update": rows[0], "releases": rows}                # update: 1.1.0 faqat shuni biladi
     if st == "link":
         out["link"] = await link_url(d)
     if st in ("full", "trial") and a["key"] == "scoring":

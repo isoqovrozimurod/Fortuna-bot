@@ -2,7 +2,7 @@
 
   check    — dastur ochilganda va har 5 daqiqada: ro'yxatga olish, botga ulash havolasi, imzolangan ruxsat va qoidalar
   request  — "Promo kod olish" tugmasi: bosh adminga kim va qaysi IP dan so'rayotgani boradi;  promo — kodni kiritish
-  file     — dasturning yangi versiyasi (.exe); SHA-256 i imzolangan ruxsat ichida boradi
+  file     — dasturning yangi yoki so'ralgan (?v=1.1.0) versiyasi (.exe); SHA-256 i imzolangan ruxsat ichida boradi
   admin/*  — parol bilan qoidalarni o'zgartirish va shu kompyuter muddatini kunlab cho'zish (faqat shu kompyuterda)
 Baza kaliti dasturda yo'q: hamma narsa shu server orqali.
 """
@@ -131,7 +131,8 @@ async def branches(request: web.Request, a: dict, body: dict) -> dict:
 
 
 async def file(request: web.Request) -> web.StreamResponse:
-    r = await asyncio.to_thread(apps.release, request.match_info["app"])
+    want = request.query.get("v")
+    r = next((x for x in await asyncio.to_thread(apps.releases, request.match_info["app"]) if not want or x["version"] == want), None)
     if not r:
         raise web.HTTPNotFound()
     if limited("file", client_ip(request), 60):

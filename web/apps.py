@@ -2,6 +2,7 @@
 
   check    — dastur ochilganda va har 5 daqiqada: ro'yxatga olish, botga ulash havolasi, imzolangan ruxsat va qoidalar
   request  — "Promo kod olish" tugmasi: bosh adminga kim va qaysi IP dan so'rayotgani boradi;  promo — kodni kiritish
+  guide    — xodimlar qo'llanmasi: faqat bosh admin ruxsat bergan kompyuterga
   file     — dasturning yangi yoki so'ralgan (?v=1.1.0) versiyasi (.exe); SHA-256 i imzolangan ruxsat ichida boradi
   admin/*  — parol bilan qoidalarni o'zgartirish va shu kompyuter muddatini kunlab cho'zish (faqat shu kompyuterda)
 Baza kaliti dasturda yo'q: hamma narsa shu server orqali.
@@ -130,6 +131,16 @@ async def branches(request: web.Request, a: dict, body: dict) -> dict:
     return {"rows": sorted({b["name"] for b in await content.branches() if b.get("name")})}
 
 
+@api
+async def guide(request: web.Request, a: dict, body: dict) -> dict:
+    d = await known(a, body)
+    if apps.state(d) not in ("full", "trial") or not (await apps.extras(d))[1]:
+        raise PermissionError("Qo'llanmani ko'rish uchun bosh admin ruxsati kerak")
+    if limited("guide", body["hw"], 60):
+        raise PermissionError("So'rovlar juda ko'p. Birozdan keyin urinib ko'ring")
+    return {"rows": await apps.guide(d)}
+
+
 async def file(request: web.Request) -> web.StreamResponse:
     want = request.query.get("v")
     r = next((x for x in await asyncio.to_thread(apps.releases, request.match_info["app"]) if not want or x["version"] == want), None)
@@ -163,16 +174,29 @@ async def admin_login(request: web.Request, a: dict, body: dict) -> dict:
     if not ok:
         raise PermissionError("Parol noto'g'ri")
     token = _sign({"k": "app", "d": d["id"], "at": int(time.time()), "exp": int(time.time()) + EXTEND_TTL, "e": await epoch()})
-    return {"token": token, "rules": await apps.full_rules()}
+    return {"token": token, "rules": await apps.rules_for((await apps.extras(d))[0])}
 
 
 @api
 async def admin_save(request: web.Request, a: dict, body: dict) -> dict:
     d = await _admin(a, body)
+    if body.get("reset") is True:                               # shu kompyuterda umumiy qoidalarga qaytish
+        await apps.set_local(d["id"], {})
+        return await apps.license_for(a, d, str(body.get("nonce", ""))[:64])
     if not isinstance(body.get("rules"), dict):
         raise ValueError("Qoidalar to'liq emas")
-    await apps.save_rules(body["rules"])
-    await tell("✏️ Scoring qoidalari o'zgartirildi", a, d)
+    if limited("save", body["hw"], 20):
+        raise PermissionError("O'zgartirishlar juda ko'p. Bir soatdan keyin urinib ko'ring")
+    i, changes, own, local = await apps.propose_rules(d, body["rules"])
+    if i:
+        from handlers import apps as bot_side
+        try:
+            await bot_side.notify_rules(i, "done" if own else "wait", changes, a, d)
+        except Exception:  # noqa: BLE001 — bosh adminniki xabarsiz ham kuchda; boshqasiniki u bilmasdan o'zgarmasin
+            logger.exception("Qoidalar o'zgarishi haqida xabar yuborilmadi")
+            if not own:
+                raise PermissionError("Bosh adminga xabar yuborib bo'lmadi, qoidalar o'zgarmadi. Birozdan keyin urinib ko'ring") from None
+    await apps.set_local(d["id"], local)                        # tasdiqlanguncha (yoki rad etilsa) faqat shu kompyuterda
     return await apps.license_for(a, d, str(body.get("nonce", ""))[:64])
 
 
@@ -205,13 +229,16 @@ async def panel_apps(request: web.Request) -> web.Response:
                     raise ValueError("Kompyuter topilmadi")
                 return web.json_response({"code": await apps.make_promo(d["app_key"], days, d["id"])})
             return web.json_response({"code": await apps.make_promo(str(b["app"]), days)})
-        await apps.act(int(b["id"]), str(b.get("action")), days)
+        if b.get("action") in ("guide_on", "guide_off"):
+            await apps.set_guide(int(b["id"]), b["action"] == "guide_on")
+        else:
+            await apps.act(int(b["id"]), str(b.get("action")), days)
     return web.json_response(await apps.overview())
 
 
 def setup(app: web.Application) -> None:
     """keep_alive.py chaqiradi."""
-    for name, handler in (("check", check), ("promo", promo), ("request", ask), ("branches", branches),
+    for name, handler in (("check", check), ("promo", promo), ("request", ask), ("branches", branches), ("guide", guide),
                           ("admin/login", admin_login), ("admin/save", admin_save), ("admin/extend", admin_extend)):
         app.router.add_post(f"/app/v1/{name}", handler)
     app.router.add_get("/app/v1/file/{app:[a-z0-9_-]{1,40}}", file)

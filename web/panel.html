@@ -437,9 +437,9 @@ async function Apps(){
       <td>${esc(d.app)} <span class="tag">${esc(d.version)}</span><div class="mute">${esc(d.os)}</div></td><td>${d.user_id?`<b>${esc(d.user)}</b><div class="nw">${esc(d.phone)}</div>`:'<span class="no">ro\'yxatdan o\'tmagan</span>'}<div class="mute">${esc(d.branch)}</div></td>
       <td class="nw">${d.ips.slice(0,3).map((x,i)=>`<div class="${i?"mute":""}" title="Oxirgi: ${esc(x.at)}">${esc(x.ip)}</div>`).join("")}${d.ips.length>3?`<span class="mute" title="${esc(d.ips.map(x=>x.ip+"  "+x.at).join("\n"))}">yana ${d.ips.length-3} ta</span>`:""}</td>
       <td class="nw">${d.online?'<span class="chip">Hozir ishlayapti</span>':esc(d.last)}<div class="mute">birinchi: ${esc(d.first)}</div></td>
-      <td><span class="st ${CLS[d.state]}">${esc(d.label)}</span>${d.until?`<div class="mute nw">${esc(d.until)}</div>`:""}${d.ask==="wait"?'<div><span class="st s-mid">🎟 Promo so\'rayapti</span></div>':""}</td>
+      <td><span class="st ${CLS[d.state]}">${esc(d.label)}</span>${d.until?`<div class="mute nw">${esc(d.until)}</div>`:""}${d.ask==="wait"?'<div><span class="st s-mid">🎟 Promo so\'rayapti</span></div>':""}${d.guide?'<div class="mute nw">📖 Qo\'llanma ochiq</div>':""}${d.local?'<div class="mute">⚙️ O\'z qoidalari bor</div>':""}</td>
       <td><select data-id="${d.id}" aria-label="Amal"><option value="">Tanlang…</option>${d.state!=="full"?'<option value="full">✅ Doimiy ruxsat</option>':""}${d.user_id?opts([["promo","🎟 Doimiy promo kod yuborish"]]):""}
-      ${d.state==="blocked"?'<option value="open">🔓 Ochish</option>':'<option value="block">🚫 Bloklash</option>'}</select></td></tr>`).join("")||'<tr><td colspan="7" class="mute">Mos kompyuter yo\'q</td></tr>'}</tbody></table>`;
+      ${d.state==="blocked"?'<option value="open">🔓 Ochish</option>':'<option value="block">🚫 Bloklash</option>'}<option value="${d.guide?"guide_off":"guide_on"}">📖 Qo'llanmani ${d.guide?"yopish":"ochish"}</option></select></td></tr>`).join("")||'<tr><td colspan="7" class="mute">Mos kompyuter yo\'q</td></tr>'}</tbody></table>`;
   };
   const draw=()=>{
     const n=f=>D.devices.filter(f).length;

@@ -654,7 +654,7 @@ grant execute on function public.lock_release(text, text) to service_role;
 create table if not exists public.apps (
   key          text primary key,
   title        text not null,
-  trial_days   int  not null default 7,          -- yangi kompyuterga sinov
+  trial_days   int  not null default 30,         -- yangi kompyuterga sinov
   offline_days int  not null default 7,          -- internetsiz ko'pi bilan
   servers      jsonb not null default '[]',      -- server manzili o'zgarsa, dasturlar yangisini shu yerdan biladi
   created_at   timestamptz not null default now()
@@ -669,7 +669,7 @@ create table if not exists public.app_devices (
   user_id      bigint references public.bot_users(id) on delete set null,   -- kim ishlatadi (Telegram); bitta odamda bir necha kompyuter bo'ladi
   link_code    text unique,                      -- botga ulash uchun bir martalik havola
   link_until   timestamptz,
-  ask          text not null default '',         -- promo so'rovi: wait — kutyapti, no — rad etilgan
+  ask          text not null default '',         -- promo so'rovi: wait — kutyapti, no — rad etilgan; auto — sinov o'zi ochilgan
   os           text not null default '',
   version      text not null default '',
   ip           text not null default '',

@@ -41,7 +41,7 @@ class Bot:
 
 
 async def staff(uid):
-    return uid == 50
+    return uid in (50, HEAD)
 
 
 class World:
@@ -56,6 +56,7 @@ class World:
         mp.setattr(runtime, "bot", self.bot)
         mp.setattr(runtime, "bot_username", "sinov_bot")
         mp.setattr(apps, "is_staff", staff)
+        mp.setattr(apps, "is_head_admin", lambda uid: uid == HEAD)
         mp.setattr(side, "settings", NS(admin_id=HEAD))
         mp.setattr(panel, "settings", NS(admin_id=HEAD))
         panel._epoch.update(v=0, at=0.0)
@@ -241,8 +242,8 @@ def test_one_account_many_computers(w):
     w.run(go)
 
 
-def test_only_staff_get_trial(w):
-    """Xodim bo'lmagan odam: muddat ham, foizlar ham yo'q; so'rov bosh adminga o'zi boradi, tasdiqlansa ochiladi."""
+def test_outsider_works_until_admin_decides(w):
+    """Xodim bo'lmagan odam: bosh admin belgilamaguncha sinov muddati ishlaydi, u belgilagan muddat esa bugundan hisoblanadi."""
     async def nothing(*a, **kw):
         pass
 
@@ -251,19 +252,64 @@ def test_only_staff_get_trial(w):
 
         async def say(text, **kw):
             said.append(text)
+        w.db.t["apps"][0]["trial_days"] = 30
         lic = await post(c, "check")
         code = lic["link"].split("start=app_")[1]
         await side.cb_link(NS(data=f"applink:{code}", from_user=NS(id=51), message=NS(edit_text=say), answer=nothing), w.bot)
         chat, text, buttons = w.bot.sent[-1]
-        assert chat == HEAD and "Xodim bo'lmagan" in text and "Ruxsat berilmagan" in text and "()" not in text and "app:code:1:30" in buttons
-        assert "xodimlar ro'yxatida yo'qsiz" in said[-1]
+        assert chat == HEAD and "Xodim bo'lmagan" in text and "30 kun ishlaydi" in text and "bugundan boshlab" in text
+        assert {"app:days:1:7", "app:full:1", "app:block:1", "app:promo:1"} <= set(buttons) and "30 kun ishlaydi" in said[-1]
+
+        def left(x):
+            return round((x["until"] - x["now"]) / 86400)
         lic = await post(c, "check")
-        assert lic["state"] == "expired" and lic["ask"] == "wait" and lic["until"] is None and "rules" not in lic
-        assert not await apps.take_expired() and (await apps.overview())["devices"][0]["label"] == "✋ Ruxsat berilmagan"
-        await side.on_button(NS(data="app:code:1:30", message=NS(edit_text=nothing), answer=nothing), w.bot)
-        kod = (await post(c, "check"))["offer"]["code"]
-        lic = await post(c, "promo", code=kod)
-        assert lic["state"] == "trial" and "rules" in lic and 29.9 * 86400 < lic["until"] - lic["now"] <= 30 * 86400 + 5
+        assert lic["state"] == "trial" and left(lic) == 30 and lic["rules"] and not lic["guide"] and lic["ip"] == "84.54.1.2"
+        await side.on_button(NS(data="app:days:1:7", message=NS(edit_text=nothing), answer=say), w.bot)
+        assert "bugundan 7 kun" in said[-1] and left(await post(c, "check")) == 7      # 37 emas
+        await side.on_button(NS(data="app:days:1:7", message=NS(edit_text=nothing), answer=say), w.bot)
+        assert "7 kun qo'shildi" in said[-1] and left(await post(c, "check")) == 14
+        w.device["expires_at"] = past()                             # tugagach to'xtaydi
+        lic = await post(c, "check")
+        assert lic["state"] == "expired" and "rules" not in lic
+    w.run(go)
+
+
+@pytest.mark.parametrize("text,want", [
+    ("84.54.1.2", ("84.54.1.2", None, None)), ("84.54.1.2 45", ("84.54.1.2", None, 45)), ("Salom, IP: 84.54.1.2. 90 kun kerak", ("84.54.1.2", None, 90)),
+    ("Scoring. Kompyuter №5, IP 84.54.1.2", ("84.54.1.2", 5, None)), ("№5", ("", 5, None)), ("#5 60 kun", ("", 5, 60)), ("2a02:4780::1", ("2a02:4780::1", None, None)),
+    ("999.1.1.1", None), ("10 000 000", None), ("10.000.000", None), ("12:30:45", None), ("Salom", None), ("30 kun", None), ("84.54.1.2 99999", ("84.54.1.2", None, None))])
+def test_parse_query(text, want):
+    assert apps.parse_query(text) == want
+
+
+def test_admin_finds_computer_by_ip(w):
+    """Bosh admin IP ni botga tashlaydi: kompyuter topiladi va muddat shu yerdan beriladi."""
+    async def go(c):
+        out = []
+
+        async def rec(text=None, reply_markup=None, **kw):
+            out.append((text, [b.callback_data for r in reply_markup.inline_keyboard for b in r] if reply_markup else []))
+
+        async def ask(text):
+            await side.on_search(NS(text=text, answer=rec))
+            return out[-1]
+        await post(c, "check")                                      # hali ro'yxatdan o'tmagan
+        text, btns = await ask("84.54.1.2 45")
+        assert "Topildi" in text and "KASSA-1" in text and btns[0] == "app:days:1:45"
+        await side.on_button(NS(data="app:days:1:45", message=NS(edit_text=rec), answer=rec), w.bot)
+        assert "Telegram orqali kirgach" in out[-1][0] and (await post(c, "check"))["state"] == "link"
+        code = (await post(c, "check"))["link"].split("start=app_")[1]
+        d = await apps.link(code, 51)                               # xodim emas, lekin muddat oldindan berilgan
+        lic = await post(c, "check")
+        assert d["ask"] == "" and lic["state"] == "trial" and round((lic["until"] - lic["now"]) / 86400) == 45
+        await post(c, "check", hw=HW2, pc="<b>PC</b>")
+        text, btns = await ask("Mening IP manzilim 84.54.1.2")
+        assert "2 ta kompyuter" in text and set(btns) == {"app:show:1", "app:show:2"} and "&lt;b&gt;" in text
+        await side.on_button(NS(data="app:show:2", message=NS(edit_text=rec), answer=rec), w.bot)
+        assert "№2" in out[-1][0] and "app:full:2" in out[-1][1]
+        assert "№2" in (await ask("Kompyuter №2, IP 84.54.1.2"))[0]
+        assert "hech qachon kirmagan" in (await ask("Kompyuter №2, IP 8.8.8.8"))[0]
+        assert "topilmadi" in (await ask("8.8.8.8"))[0] and "ichki tarmoq" in (await ask("192.168.1.5"))[0]
     w.run(go)
 
 
@@ -370,7 +416,8 @@ def test_password(w):
 
 def test_save_rules(w):
     async def go(c):
-        await join(c, w)
+        w.db.t["bot_users"].append({"id": HEAD, "first_name": "Admin", "last_name": "", "username": None, "phone": "+998900000000"})
+        await join(c, w, uid=HEAD)
         await join(c, w, hw=HW2)
         s = await post(c, "admin/login", password=PASSWORD)
         rules = {**s["rules"], "base": 0.55, "rates": {**s["rules"]["rates"], "hamkor": 50}}
@@ -387,6 +434,157 @@ def test_save_rules(w):
         assert scoring.BASE_LIMIT == 0.55 and "55%" in scoring.limit_text("hamkor")
         panel._epoch.update(v=1, at=10 ** 12)                      # /panel_yopish bu kirishni ham yopadi
         await post(c, "admin/save", 403, token=s["token"], rules=rules)
+    w.run(go)
+
+
+def press_rule(w, data, log):
+    async def rec(text=None, **kw):
+        log.append((text, [b.callback_data for row in kw["reply_markup"].inline_keyboard for b in row] if kw.get("reply_markup") else []))
+    return side.on_rules(NS(data=data, message=NS(edit_text=rec), answer=rec), w.bot)
+
+
+def test_rules_need_approval_from_other_computer(w):
+    """Parolni bilgan begona kompyuter: o'zgarish faqat o'zida, tasdiqlansa hamma joyda."""
+    async def go(c):
+        log = []
+        await join(c, w)
+        await join(c, w, hw=HW2)
+        s = await post(c, "admin/login", password=PASSWORD)
+        rules = {**s["rules"], "min": 1_500_000, "terms": {**s["rules"]["terms"], "hamkor": [12, 18]}, "rates": {**s["rules"]["rates"], "hamkor": 5}}
+
+        async def ask(new=rules):
+            lic = await post(c, "admin/save", token=s["token"], rules=new)
+            assert lic["rules"] == new and lic["local"] and not lic["head"]
+            return next(x for x in w.bot.sent[-1][2] if ":yes:" in x)
+
+        async def mine():
+            r = await post(c, "check")
+            return r["rules"], r["local"]
+
+        async def now():                                                     # boshqa kompyuterda
+            return (await post(c, "check", hw=HW2))["rules"]
+        yes = await ask()
+        chat, text, kb = w.bot.sent[-1]
+        assert chat == HEAD and "KASSA-1" in text and "app:block:1" in kb
+        assert f"Yillik foiz (hamkor): {RATE:g}% → <b>5%</b>" in text and "Muddatlar (hamkor): 12 oy → <b>12, 18 oy</b>" in text
+        assert "Eng kichik summa: 3 000 000 so'm → <b>1 500 000 so'm</b>" in text and text.count("•") == 3
+        assert await now() == s["rules"]
+        await press_rule(w, yes.replace("yes", "undo"), log)                 # yozilmaganini qaytarib bo'lmaydi
+        assert "allaqachon" in log[-1][0] and await now() == s["rules"]
+        await press_rule(w, yes.replace("yes", "no"), log)
+        assert "Tasdiqlanmadi" in log[-1][0] and "faqat sizning" in w.bot.sent[-1][1] and w.bot.sent[-1][0] == 50
+        await press_rule(w, yes, log)
+        assert "allaqachon" in log[-1][0] and await now() == s["rules"] and await mine() == (rules, True)
+        n = len(w.bot.sent)                                                  # rad etilgani qayta so'ralmaydi, yangisi so'raladi
+        await post(c, "admin/save", token=s["token"], rules=rules)
+        assert len(w.bot.sent) == n
+        await post(c, "admin/save", token=s["token"], rules={**rules, "base": 0.55})
+        assert w.bot.sent[-1][1].count("•") == 1 and (await mine())[0]["base"] == 0.55
+        assert (await post(c, "admin/login", password=PASSWORD))["rules"]["base"] == 0.55
+        await press_rule(w, next(x for x in w.bot.sent[-1][2] if ":yes:" in x).replace("yes", "no"), log)
+        reset = log[-1][1][0]
+        await press_rule(w, reset, log)                                      # shu o'zgarish bekor, oldingisi turadi
+        assert reset.startswith("apprule:reset:") and await mine() == (rules, True) and "bekor qilindi" in w.bot.sent[-1][1]
+        assert not (await post(c, "admin/save", token=s["token"], reset=True))["local"] and await mine() == (s["rules"], False)
+
+        yes = await ask()
+        await press_rule(w, yes, log)
+        got = await now()
+        assert await mine() == (rules, False) and got["min"] == 1_500_000 and got["rates"]["hamkor"] == 5 and got["terms"]["hamkor"] == [12, 18]
+        undo = log[-1][1][0]
+        assert undo == yes.replace("yes", "undo")
+        await press_rule(w, undo, log)
+        assert await now() == s["rules"] and await mine() == (s["rules"], False) and "eski holiga" in log[-1][0] and "apprule" not in str(log[-1][1])
+        await press_rule(w, undo, log)
+        assert "allaqachon" in log[-1][0]
+
+        yes = await ask()                                                    # kutib turganda qoida boshqa joydan o'zgardi
+        await apps.save_rules({**s["rules"], "min": 2_000_000})
+        await press_rule(w, yes, log)
+        assert "keyinroq" in log[-1][0] and (await now())["min"] == 2_000_000 and (await now())["rates"]["hamkor"] == RATE
+
+        await post(c, "admin/save", token=s["token"], reset=True)
+        w.bot.send_message = None                                            # xabar bormasa o'zida ham o'zgarmaydi
+        assert "yuborib bo'lmadi" in (await post(c, "admin/save", 403, token=s["token"], rules=rules))["error"]
+        assert (await now())["min"] == 2_000_000 and not (await mine())[1]
+        await apps.set_local(1, {"cap.pensiya": 1})                          # umumiysiga to'g'ri kelmaydigan qoida: umumiysi olinadi
+        assert (await mine())[0]["cap"]["pensiya"] == s["rules"]["cap"]["pensiya"]
+        await press_rule(w, "apprule:yes:yoq", log)
+        assert "topilmadi" in log[-1][0]
+    w.run(go)
+
+
+def test_guide_only_for_allowed(w):
+    async def go(c):
+        log = []
+        w.db.t["products"].append({"key": "garov", "title": "Garov", "active": True, "rate": RATE, "new_car_rate": 7, "min_amount": 3_000_000, "max_amount": 30_000_000,
+                                   "min_months": 12, "max_months": 24, "grace_days": 30, "conditions": "- Mashina <b>2000</b>-yildan", "documents": "Pasport\n<i>(Texpasport &amp; polis)</i>"})
+        w.db.t["products"].append({"key": "yopiq", "title": "Yopiq", "active": False, "rate": 1})
+        w.db.t["bot_kv"].append({"key": "s:guide_extra", "value": "Umumiy gap\n# Garov hujjatlari\n- Notarius"})
+        assert "error" in await post(c, "guide", 400)                        # ro'yxatda yo'q
+        await join(c, w)
+        lic = await post(c, "check")
+        assert not lic["guide"] and "ruxsati" in (await post(c, "guide", 403))["error"]
+
+        async def rec(text=None, **kw):
+            log.append(text)
+
+        async def press():
+            await side.on_button(NS(data="app:guide:1", message=NS(edit_text=rec), answer=rec), w.bot)
+        await press()
+        assert "Qo'llanma: ochiq" in log[-1] and (await post(c, "check"))["guide"]
+        rows = {r["title"]: r for r in (await post(c, "guide"))["rows"]}
+        assert "Yopiq" not in rows and rows["Qo'shimcha"]["blocks"][0]["items"] == ["Umumiy gap"]
+        assert rows["Garov hujjatlari"]["blocks"][0]["items"] == ["Notarius"]
+        text = str(rows["Garov"])
+        assert "Mashina 2000-yildan" in text and "(Texpasport & polis)" in text and f"{RATE:g}%" in text and "7%" in text and "12 – 24 oy" in text and "<" not in text
+        w.device["blocked"] = True
+        await post(c, "guide", 403)
+        w.device["blocked"] = False
+        await press()
+        assert "Qo'llanma: yopiq" in log[-1]
+        await post(c, "guide", 403)
+        h = {"Authorization": "Bearer " + panel._sign({"k": "s", "u": HEAD, "exp": 9 ** 11, "e": 0})}
+        d = await (await c.post("/panel/api/apps", headers=h, json={"id": "1", "action": "guide_on"})).json()
+        assert d["devices"][0]["guide"] and not d["devices"][0]["local"]
+        await post(c, "guide")
+        w.device.update(user_id=None, link_code="q", link_until=(apps.now() + timedelta(minutes=5)).isoformat())
+        await apps.link("q", 50)                                             # boshqa odamga o'tsa, ruxsat o'tmaydi
+        assert not (await post(c, "check"))["guide"]
+    w.run(go)
+
+
+def test_undo_keeps_later_changes(w):
+    async def go(c):
+        log = []
+        await join(c, w, uid=HEAD)
+        s = await post(c, "admin/login", password=PASSWORD)
+        w.bot.sent.clear()
+        await post(c, "admin/save", token=s["token"], rules=s["rules"])      # hech narsa o'zgarmagan: xabar ham yo'q
+        assert not w.bot.sent
+        one = {**s["rules"], "base": 0.55}
+        await post(c, "admin/save", token=s["token"], rules=one)             # o'z kompyuteridan: darhol
+        assert "50% → <b>55%</b>" in w.bot.sent[-1][1] and w.bot.sent[-1][2][0].startswith("apprule:undo:")
+        first = w.bot.sent[-1][2][0]
+        await post(c, "admin/save", token=s["token"], rules={**one, "cap": {**one["cap"], "pensiya": 60_000_000}})
+        real = apps.save_rules
+
+        async def broken(raw):
+            raise apps.DBError("uzildi")
+        apps.save_rules = broken
+        try:
+            with pytest.raises(apps.DBError):
+                await press_rule(w, first, log)
+        finally:
+            apps.save_rules = real
+        await press_rule(w, first, log)                                      # yozilmagan bo'lsa tugma yana ishlaydi
+        got = await apps.full_rules()
+        assert got["base"] == 0.5 and got["cap"]["pensiya"] == 60_000_000
+        for r in w.db.t["bot_kv"]:
+            if r["key"].startswith(apps.LOG):
+                r["value"]["at"] = past(200)
+        await post(c, "admin/save", token=s["token"], rules={**one, "cap": got["cap"]})
+        assert sum(r["key"].startswith(apps.LOG) for r in w.db.t["bot_kv"]) == 1       # eskilari tozalanadi
     w.run(go)
 
 

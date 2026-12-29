@@ -11,7 +11,8 @@ DEVICE = {"pc": "", "win_user": "", "branch": "", "user_id": None, "link_code": 
 
 def _match(row: dict, k: str, cond: str) -> bool:
     op, _, val = cond.partition(".")
-    v = row.get(k)
+    col, _, sub = k.partition("->>")
+    v = (row.get(col) or {}).get(sub) if sub else row.get(k)
     if op == "is":
         return v is {"null": None, "true": True, "false": False}[val]
     if op == "not":
@@ -51,6 +52,9 @@ class FakeDB:
             for r in hit:
                 r.update(body)
             return copy.deepcopy(hit) if "representation" in prefer else None
+        if method == "DELETE":
+            rows[:] = [r for r in rows if r not in hit]
+            return None
         assert method == "POST", method
         old = next((r for r in rows if conflict and all(r.get(c) == body.get(c) for c in conflict.split(","))), None)
         if old:

@@ -58,6 +58,7 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     # Haqiqiy summalar faqat bazada (bot_kv): GitHub'dagi kod ochiq, bu yerga yozilmasin
     "tanlov_1": ("Tanlov: 1-yo'nalish (Creator) mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
     "tanlov_2": ("Tanlov: 2-yo'nalish (Screenshot) mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
+    "guide_extra": ("Xodimlar qo'llanmasi (Scoring dasturida): qo'shimcha bo'limlar. # bilan boshlangan qator yangi bo'lim sarlavhasi", "", "text"),
     "credit_intro": ("\"Kredit turlari\" sarlavhasi", "💸 <b>Kreditni quyidagi shaxslar olishlari mumkin:</b>", "text"),
 }
 
@@ -134,7 +135,7 @@ async def product(key: str) -> dict | None:
     return next((p for p in await products(True) if p["key"] == key), None)
 
 
-def _lines(text: str | None) -> list[str]:
+def lines(text: str | None) -> list[str]:
     return [ln.strip().lstrip("-–•· ").strip() for ln in (text or "").splitlines() if ln.strip()]
 
 
@@ -159,7 +160,7 @@ def has_calculator(p: dict) -> bool:
 
 
 def conditions(p: dict) -> list[str]:
-    conds = _lines(p.get("conditions"))
+    conds = lines(p.get("conditions"))
     if p.get("grace_days"):
         conds.append(f"Dastlabki {p['grace_days']} kun foizsiz")
     if month_range(p.get("min_months"), p.get("max_months")):
@@ -170,7 +171,7 @@ def conditions(p: dict) -> list[str]:
 
 
 def documents(p: dict) -> list[str]:
-    return _lines(p.get("documents"))
+    return lines(p.get("documents"))
 
 
 async def product_card(p: dict) -> str:

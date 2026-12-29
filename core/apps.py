@@ -203,6 +203,15 @@ def until_of(d: dict) -> int | None:
     return int(when(d["expires_at"]).timestamp()) if d["expires_at"] and not d["permanent"] else None
 
 
+def creator_links(text: str) -> list[list[str]]:
+    """Muallif profillari: har qatorda nomi va https havolasi. Havolasiz qator o'tkazib yuboriladi."""
+    out = []
+    for line in content.lines(text):
+        if m := re.search(r"https://[^\s<>\"]+", line):
+            out.append([line[:m.start()].strip(" -–—:|") or m[0].split("/")[2], m[0]])
+    return out[:8]
+
+
 async def license_for(a: dict, d: dict, nonce: str) -> dict:
     """Dasturga beriladigan imzolangan ruxsat. Qoidalar faqat ruxsati borlarga beriladi."""
     st, t = state(d), int(time.time())
@@ -211,6 +220,8 @@ async def license_for(a: dict, d: dict, nonce: str) -> dict:
            "ip": d["ip"], "servers": a.get("servers") or [], "user": full_name(await owner(d)), "ask": d["ask"], "offer": await offer(d)}
     if rows := [{k: r[k] for k in ("version", "sha256")} for r in await asyncio.to_thread(releases, a["key"])]:
         out |= {"update": rows[0], "releases": rows}                # update: 1.1.0 faqat shuni biladi
+    if links := creator_links(await content.get("creator_links")):
+        out["creator"] = links
     if st == "link":
         out["link"] = await link_url(d)
     if st in ("full", "trial") and a["key"] == "scoring":

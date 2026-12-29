@@ -35,7 +35,7 @@ COOKIE = "fp_s"
 HTML = Path(__file__).with_name("panel.html")
 _SECRET = hashlib.sha256(f"fortuna-panel:{settings.bot_token}:{os.getenv('PANEL_SECRET', '')}".encode()).digest()
 _used: dict[str, float] = {}
-_epoch: dict = {"v": 0, "at": 0.0}
+_epoch: dict = {"v": 0, "at": float("-inf")}
 
 
 # ── Tokenlar ──────────────────────────────────────────────────────────────
@@ -82,7 +82,7 @@ async def login_link(base_url: str) -> str:
 
 async def revoke_all() -> None:
     await kv_set("panel_epoch", await epoch() + 1)
-    _epoch["at"] = 0.0
+    _epoch["at"] = float("-inf")
 
 
 async def _session_ok(token: str | None) -> bool:

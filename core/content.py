@@ -58,16 +58,17 @@ SETTINGS: dict[str, tuple[str, str, str]] = {
     # Haqiqiy summalar faqat bazada (bot_kv): GitHub'dagi kod ochiq, bu yerga yozilmasin
     "tanlov_1": ("Tanlov: 1-yo'nalish (Creator) mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
     "tanlov_2": ("Tanlov: 2-yo'nalish (Screenshot) mukofoti, so'm (xodimlarga ko'rinmaydi)", "0", "int"),
+    "creator_links": ("Scoring dasturidagi Creator oynasi: profillar. Har qatorda nomi va https havolasi, masalan: Instagram https://instagram.com/nom. Bo'sh bo'lsa Telegram profil va kanal chiqadi", "", "text"),
     "guide_extra": ("Xodimlar qo'llanmasi (Scoring dasturida): qo'shimcha bo'limlar. # bilan boshlangan qator yangi bo'lim sarlavhasi", "", "text"),
     "credit_intro": ("\"Kredit turlari\" sarlavhasi", "💸 <b>Kreditni quyidagi shaxslar olishlari mumkin:</b>", "text"),
 }
 
 _TTL = 60
-_cache: dict = {"at": 0.0, "kv": {}, "products": [], "branches": []}
+_cache: dict = {"at": float("-inf"), "kv": {}, "products": [], "branches": []}
 
 
 def invalidate() -> None:
-    _cache["at"] = 0.0
+    _cache["at"] = float("-inf")      # 0 emas: monotonic() yangi yongan serverda juda kichik, kesh "yangi" ko'rinib qolardi
 
 
 async def _load() -> None:

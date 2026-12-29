@@ -59,7 +59,7 @@ class World:
         mp.setattr(apps, "is_head_admin", lambda uid: uid == HEAD)
         mp.setattr(side, "settings", NS(admin_id=HEAD))
         mp.setattr(panel, "settings", NS(admin_id=HEAD))
-        panel._epoch.update(v=0, at=0.0)
+        panel._epoch.update(v=0, at=float("-inf"))
         apps._key.clear()
         wapps._hits.clear()
         content.invalidate()
@@ -737,3 +737,15 @@ def test_no_secrets_in_repo():
         text = open(os.path.join(ROOT, path), encoding="utf-8").read()
         import re
         assert not re.search(r"\b[0-9a-f]{64,}\b", text), path
+
+
+def test_creator_links(w):
+    assert apps.creator_links("Instagram - https://instagram.com/a\nhttps://t.me/b\nhavolasiz\nX http://x.com/a\nYomon javascript:alert(1)") == [
+        ["Instagram", "https://instagram.com/a"], ["t.me", "https://t.me/b"]]
+
+    async def go(c):
+        assert "creator" not in await post(c, "check")
+        w.db.t["bot_kv"].append({"key": "s:creator_links", "value": "Instagram https://instagram.com/a"})
+        content.invalidate()
+        assert (await post(c, "check"))["creator"] == [["Instagram", "https://instagram.com/a"]]
+    w.run(go)

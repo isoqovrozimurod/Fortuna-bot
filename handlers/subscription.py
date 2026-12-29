@@ -31,7 +31,7 @@ router = Router()
 
 MEMBER_TTL = 600
 _ok_until: dict[int, float] = {}
-_channels: dict = {"at": 0.0, "list": []}
+_channels: dict = {"at": float("-inf"), "list": []}
 
 
 class ChannelFSM(StatesGroup):

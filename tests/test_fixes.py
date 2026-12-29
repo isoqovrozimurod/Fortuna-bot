@@ -544,3 +544,23 @@ def test_bot_status_race(monkeypatch, asked):
                                for s in ("member", "administrator")))
     asyncio.run(go())
     assert saved["status"] == "Faol"
+
+
+def test_caches_work_on_freshly_booted_server(monkeypatch):
+    """Server endi yongan (monotonic kichik): bo'sh kesh "yangi" deb olinmasin, bazadan o'qilsin."""
+    import asyncio
+
+    from core import auth, content
+    monkeypatch.setattr(content.time, "monotonic", lambda: 12.0)
+
+    async def select(table, **kw):
+        return {"bot_kv": [], "products": [{"key": "oson", "active": True}]}.get(table, [])
+    monkeypatch.setattr(content.db, "select", select)
+    monkeypatch.setattr(content.db, "select_all", select)
+    content.invalidate()
+    assert [p["key"] for p in asyncio.run(content.products())] == ["oson"]
+    content._cache.update(at=float("-inf"), products=[], kv={})
+    import importlib.util
+    fresh = importlib.util.module_from_spec(spec := importlib.util.find_spec("core.auth"))
+    spec.loader.exec_module(fresh)
+    assert 12.0 - fresh._staff_cache["at"] > 300 and auth

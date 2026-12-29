@@ -28,7 +28,7 @@ def is_head_admin(user_id: int | None) -> bool:
     return bool(user_id) and user_id == settings.admin_id
 
 
-_staff_cache: dict = {"at": 0.0, "ids": frozenset()}
+_staff_cache: dict = {"at": float("-inf"), "ids": frozenset()}
 
 
 async def staff_ids(force: bool = False) -> frozenset[int]:

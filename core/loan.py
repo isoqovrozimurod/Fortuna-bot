@@ -132,7 +132,10 @@ def _draw(rows: list[list], title: str, s: int, height: int | None = None) -> Im
 
 
 def _render_sync(rows: list[list], title: str, amount: float) -> tuple[bytes, bool]:
-    body = _body(rows, amount)
+    return _png(_body(rows, amount), title)
+
+
+def _png(body: list[list], title: str) -> tuple[bytes, bool]:
     img = _draw(body, title, 2 if len(body) < 70 else 1)
     w, h = img.size
     buf = io.BytesIO()
@@ -145,8 +148,12 @@ _PDF_SCALE = 2                  # ~200 dpi: shrift A4 sahifada ~11 pt, sahifa ~0
 
 
 def _render_pdf_sync(rows: list[list], title: str, amount: float) -> bytes:
+    return _pdf(_body(rows, amount), title)
+
+
+def _pdf(body: list[list], title: str) -> bytes:
     """Jadvalni A4 sahifalarga bo'ladi: sarlavha va ustun nomlari faqat 1-sahifada."""
-    body, s = _body(rows, amount), _PDF_SCALE
+    s = _PDF_SCALE
     w = (sum(_COL_W) + 32) * s
     h = round(w * 2 ** 0.5)                                    # A4 nisbati
     first = (h - 32 * s - 40 * s) // (30 * s) - 1              # 1-sahifa qatorlari (sarlavha bilan)
@@ -159,6 +166,19 @@ def _render_pdf_sync(rows: list[list], title: str, amount: float) -> bytes:
     pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:],
                   resolution=w / 8.27, quality=80)            # 8.27 dyuym — A4 eni
     return buf.getvalue()
+
+
+def konveyer_file(rows, title: str) -> tuple[bytes, bool]:
+    """Konveyerdagidek grafik (core/konveyer.py), tiyini bilan. Qaytadi: (fayl, rasm sifatida yuborish mumkinmi; bo'lmasa PDF)."""
+    def t(n: int) -> str:
+        return f"{n / 100:,.2f}".replace(",", " ").replace(".", ",")
+    body = [[r.sana.strftime("%d.%m.%Y"), t(r.foiz), t(r.asosiy), t(r.jami), t(r.qoldiq)] for r in rows]
+    body.append(["Jami", t(sum(r.foiz for r in rows)), t(sum(r.asosiy for r in rows)), t(sum(r.jami for r in rows)), "—"])
+    if len(rows) <= PDF_FROM_MONTHS:
+        data, photo = _png(body, title)
+        if photo:
+            return data, True
+    return _pdf(body, title), False
 
 
 async def send_schedules(bot: Bot, chat_id: int, amount: float, rate: float, months: int,

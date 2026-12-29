@@ -181,6 +181,7 @@ async function scoring(){
     const lim=()=>hint.textContent=fmt(d.min)+" – "+fmt(t.max[salary?job.value:""]);job.onchange=lim;lim();
     const f=[salary&&field("Ish joyi","",job),el("label",{},"Mijoz so'ragan summa, so'm",hint,money("amount","10 000 000")),
       field("Muddat","",select("months",t.terms.map(m=>[m,m+" oy"]))),
+      field("Jadval turi","",select("schedule",[["diff","Differensial"],["ann","Annuitet"]])),
       field(t.key==="pensiya"?"Oxirgi pensiya summasi, so'm":"Yillik daromadi, so'm","",money("income",t.key==="pensiya"?"2 000 000":"60 000 000")),
       field("Boshqa kreditlarga oylik to'lovi, so'm","Yo'q bo'lsa 0",money("payments","0",{value:"0"}))].filter(Boolean);
     box.replaceChildren(el("div",{cls:"card"},el("p",{cls:"pre mute"},t.rule)),...calcForm(f,"Qarz yukini hisoblash",v=>api("scoring",{...v,type:t.key}),verdict))};
@@ -190,7 +191,7 @@ function verdict(r){
   const v={ok:["v-ok","Kredit ajratilishi mumkin",""],extra:["v-extra","Qo'shimcha daromad bilan mumkin","Oyiga yana "+fmt(r.extra)+" so'm daromad tasdiqlansa, so'ralgan summa beriladi."],
     no:["v-no","Kredit ajratilishi mumkin emas",r.reason]}[r.status];
   const out=[el("div",{cls:"verdict "+v[0]},el("b",{},v[1]),v[2]),
-    el("div",{cls:"sum"},[["Qarz yuki",String(r.load).replace(".",",")+"%"],["Oylik daromad",fmt(r.income)],["Annuitet to'lov",fmt(r.ann)],["Differensial, 1-oy",fmt(r.diff)]]
+    el("div",{cls:"sum"},[["Qarz yuki, "+(r.schedule==="ann"?"annuitet":"differensial"),String(r.load).replace(".",",")+"%"],["Oylik daromad",fmt(r.income)],["Annuitet to'lov",fmt(r.ann)],["Differensial, 1-oy",fmt(r.diff)]]
       .map(([a,b])=>el("div",{},el("span",{},a),el("b",{},b)))),
     el("div",{cls:"card"},el("h2",{},`Eng katta summa (${r.limits[0]} gacha)`),table(["Muddat","Annuitet","Differensial"],r.base.map(x=>[x.term+" oy",fmt(x.ann),fmt(x.diff)])))];
   const c=x=>x?fmt(x[0])+" (+"+fmt(x[1])+")":"—";

@@ -171,6 +171,10 @@ def test_roles(w):
         assert (await c.post("/web/api/scoring", headers=user, json=good)).status == 403
         r = await c.post("/web/api/scoring", headers=staff, json=good)
         assert r.status == 200 and (await r.json())["status"] in ("ok", "extra", "no")
+        a, b = [await (await c.post("/web/api/scoring", headers=staff, json={**good, "schedule": k})).json() for k in ("diff", "ann")]
+        assert await r.json() == a and a["schedule"] == "diff" and a["income"] == b["income"] == 2_500_000      # pensiyadan soliq olinmaydi
+        assert a["load"] == round(a["diff"] / 25_000, 1) > b["load"] == round(b["ann"] / 25_000, 1)
+        assert (await c.post("/web/api/scoring", headers=staff, json={**good, "schedule": "x"})).status == 400
         w.staff = set()                                                                      # ishdan ketdi: seans ochiq bo'lsa ham
         assert (await c.post("/web/api/scoring", headers=staff, json=good)).status == 403
     w.run(go)

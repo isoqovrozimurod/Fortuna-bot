@@ -4,6 +4,7 @@ Foiz stavkasi faqat bazadan (kredit turlari jadvali, /tahrir) olinadi: kod ochiq
 
 Qoida: qarz yuki 50% dan oshmasligi kerak. Pensiya va ish haqida yuk 75% gacha bo'lsa ham kredit mumkin, lekin
 qo'shimcha daromad ko'rsatiladi: u qo'shilganda qarz yuki 50% ga tushishi shart. Qancha kerakligini bot hisoblaydi.
+Qarz yuki odatda differensial jadvalning eng baland (1-oy) to'lovi bo'yicha; annuitetga natija ostidagi tugma o'tkazadi.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import math
 import re
 
 from aiogram import Router, F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -127,6 +129,8 @@ def max_loan_diff(max_payment: float, rate_annual: float, months: int) -> float:
     return max_payment / denom
 
 
+JADVAL = {"diff": "Differensial", "ann": "Annuitet"}
+
 fmt     = lambda n: f"{round(n):,}".replace(",", " ")
 
 
@@ -164,10 +168,11 @@ def calculate_scoring(
     ish_joyi: str,
     rate: float,
     muddat: int | None = None,
+    jadval: str = "diff",
 ) -> dict:
     """
     Qaytaradi: {
-        load_pct: float,      # qarz yuki, asosiy daromadga nisbatan (annuitet to'lov bo'yicha)
+        load_pct: float,      # qarz yuki, asosiy daromadga nisbatan (tanlangan jadval bo'yicha: "diff" yoki "ann")
         limit_pct: float,     # shu summa uchun eng yuqori chegara: 0.5 yoki 0.75
         status: str,          # "ok" | "extra" (qo'shimcha daromad bilan) | "no"
         extra: int,           # so'ralgan summa uchun kerakli qo'shimcha daromad (oyiga)
@@ -182,7 +187,8 @@ def calculate_scoring(
     limit = RAISED_LIMIT if kredit_summasi <= cap75 else BASE_LIMIT
 
     ann_pay = ann_payment(kredit_summasi, rate, t0)
-    payments = ann_pay + mavjud_tolovlar
+    diff_pay = diff_max_payment(kredit_summasi, rate, t0)
+    payments = (ann_pay if jadval == "ann" else diff_pay) + mavjud_tolovlar
     load = payments / oylik_daromad if oylik_daromad > 0 else 1.0
     status = "ok" if load <= BASE_LIMIT else "extra" if load <= limit else "no"
 
@@ -205,7 +211,7 @@ def calculate_scoring(
         "extra": extra_income(payments, oylik_daromad) if status == "extra" else 0,
         "max_base": max_base, "max_raised": max_raised,
         "ann_payment_requested": ann_pay,
-        "diff_payment_requested": diff_max_payment(kredit_summasi, rate, t0),
+        "diff_payment_requested": diff_pay,
     }
 
 
@@ -214,7 +220,8 @@ def result_text(data: dict, rate: float) -> str:
     turi, ish_joyi = data["kredit_turi"], data.get("ish_joyi", "")
     summa, daromad, mavjud = data["kredit_summasi"], data["oylik_daromad"], data["mavjud_tolovlar"]
     muddat = data.get("muddat") or min(TERMS[turi])
-    r = calculate_scoring(turi, summa, daromad, mavjud, ish_joyi, rate, muddat)
+    jadval = data.get("jadval", "diff")
+    r = calculate_scoring(turi, summa, daromad, mavjud, ish_joyi, rate, muddat, jadval)
     load = r["load_pct"]
 
     nomi = {"pensiya": "✅ Pensiya", "ish_haqi": "💼 Ish haqi", "hamkor": "🤝 Hamkor"}[turi]
@@ -231,7 +238,7 @@ def result_text(data: dict, rate: float) -> str:
         lines.append(f"📋 Mavjud kredit to'lovlari: <b>{fmt(mavjud)}</b> so'm")
     lines += ["", f"📌 Annuitet oylik to'lov: <b>{fmt(r['ann_payment_requested'])}</b> so'm",
               f"📌 Differensial 1-oy to'lov: <b>{fmt(r['diff_payment_requested'])}</b> so'm", "",
-              f"📊 Qarz yuki: <b>{load * 100:.1f}% {'&lt;' if r['status'] == 'ok' else '&gt;'} {pct(BASE_LIMIT)}</b>", ""]
+              f"📊 Qarz yuki ({JADVAL[jadval].lower()} bo'yicha): <b>{load * 100:.1f}% {'&lt;' if r['status'] == 'ok' else '&gt;'} {pct(BASE_LIMIT)}</b>", ""]
 
     if r["status"] == "ok":
         lines.append("✅ <b>KREDIT AJRATILISHI MUMKIN</b>\nQo'shimcha daromad kerak emas.")
@@ -244,7 +251,7 @@ def result_text(data: dict, rate: float) -> str:
         lines += ["❌ <b>KREDIT AJRATILISHI MUMKIN EMAS</b>", f"⚠️ {refusal(r, turi, ish_joyi)}"]
 
     lines += ["", "──────────────────────────", f"📈 <b>Eng ko'pi (qarz yuki &lt; {pct(BASE_LIMIT)}):</b>"]
-    names = {"ann": "🔵 Annuitet", "diff": "🟢 Differensial"}
+    names = {"diff": "🟢 Differensial", "ann": "🔵 Annuitet"}
     for kind, name in names.items():
         lines.append(f"{name}:")
         for t, v in r["max_base"].items():
@@ -307,6 +314,21 @@ def muddat_kb(terms: list[int]) -> InlineKeyboardMarkup:
     ]
     rows = [buttons[i:i+3] for i in range(0, len(buttons), 3)]
     rows.append([InlineKeyboardButton(text="❌ Bekor", callback_data="sc_cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+KOD = {"p": ("pensiya", ""), "b": ("ish_haqi", "budjet"), "x": ("ish_haqi", "xususiy"), "h": ("hamkor", "")}
+
+
+def natija_kb(data: dict) -> InlineKeyboardMarkup:
+    """Natija ostidagi tugmalar. Javoblar tugmaning o'zida: eski natija ham o'z sonlari bilan qayta hisoblanadi."""
+    boshqa = "ann" if data.get("jadval", "diff") == "diff" else "diff"
+    kod = {v: k for k, v in KOD.items()}[data["kredit_turi"], data.get("ish_joyi") or ""]
+    nums = [round(data[k]) for k in ("kredit_summasi", "muddat", "yillik_daromad", "mavjud_tolovlar")]
+    cb = ":".join(map(str, ["scj", boshqa, kod, *nums]))
+    rows = [[InlineKeyboardButton(text="🔄 Yangi hisoblash", callback_data="sc_restart")]]
+    if len(cb) <= 64:                                   # Telegram chegarasi
+        rows.insert(0, [InlineKeyboardButton(text=f"📋 {JADVAL[boshqa]}da ko'rish", callback_data=cb)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -511,10 +533,29 @@ async def get_mavjud_tolovlar(message: Message, state: FSMContext):
     await state.update_data(mavjud_tolovlar=mavjud)
     data = await state.get_data()
     await state.clear()
-    ortga_kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🔄 Yangi hisoblash", callback_data="sc_restart")],
-    ])
-    await message.answer(result_text(data, data["rate"]), parse_mode="HTML", reply_markup=ortga_kb)
+    await message.answer(result_text(data, data["rate"]), parse_mode="HTML", reply_markup=natija_kb(data))
+
+
+@router.callback_query(F.data.regexp(r"^scj:(ann|diff):([pbxh]):(\d+):(\d+):(\d+):(\d+)$"))
+async def cb_jadval(call: CallbackQuery):
+    """Shu natijani boshqa jadval turi (annuitet/differensial) bo'yicha ko'rsatadi."""
+    if not await is_staff(call.from_user.id):
+        return await call.answer("⛔ Bu bo'lim faqat xodimlar uchun.", show_alert=True)
+    _, jadval, kod, *nums = call.data.split(":")
+    turi, ish_joyi = KOD[kod]
+    summa, muddat, kiritilgan, mavjud = map(int, nums)
+    await refresh()
+    p = await content.product(turi)
+    if not p or not p.get("rate") or muddat not in TERMS[turi] or not kiritilgan or not MIN_SUM <= summa <= max_cap(turi, ish_joyi):
+        return await call.answer("Qoidalar o'zgargan. Qaytadan hisoblang: /scoring", show_alert=True)
+    data = {"kredit_turi": turi, "ish_joyi": ish_joyi, "kredit_summasi": summa, "muddat": muddat, "yillik_daromad": kiritilgan,
+            "oylik_daromad": kiritilgan if turi == "pensiya" else monthly_income(kiritilgan), "mavjud_tolovlar": mavjud, "jadval": jadval}
+    await call.answer()
+    try:
+        await call.message.edit_text(result_text(data, float(p["rate"])), parse_mode="HTML", reply_markup=natija_kb(data))
+    except TelegramBadRequest as e:                     # tugma ikki marta bosilgan
+        if "not modified" not in str(e):
+            raise
 
 
 # ===================== CANCEL / RESTART =====================

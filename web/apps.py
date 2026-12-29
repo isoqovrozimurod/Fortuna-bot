@@ -2,11 +2,13 @@
 
   check    — dastur ochilganda va har 5 daqiqada: ro'yxatga olish, botga ulash havolasi, imzolangan ruxsat va qoidalar
   request  — "Promo kod olish" tugmasi: bosh adminga kim va qaysi IP dan so'rayotgani boradi;  promo — kodni kiritish
+  file     — dasturning yangi versiyasi (.exe); SHA-256 i imzolangan ruxsat ichida boradi
   admin/*  — parol bilan qoidalarni o'zgartirish va shu kompyuter muddatini kunlab cho'zish (faqat shu kompyuterda)
 Baza kaliti dasturda yo'q: hamma narsa shu server orqali.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import re
@@ -128,6 +130,16 @@ async def branches(request: web.Request, a: dict, body: dict) -> dict:
     return {"rows": sorted({b["name"] for b in await content.branches() if b.get("name")})}
 
 
+async def file(request: web.Request) -> web.StreamResponse:
+    r = await asyncio.to_thread(apps.release, request.match_info["app"])
+    if not r:
+        raise web.HTTPNotFound()
+    if limited("file", client_ip(request), 60):
+        raise web.HTTPTooManyRequests()
+    return web.FileResponse(r["path"], headers={"Cache-Control": "no-cache", "Content-Type": "application/octet-stream",
+                                               "Content-Disposition": f'attachment; filename="{r["path"].name}"'})
+
+
 # ── Parol bilan o'zgartirish ──────────────────────────────────────────────
 async def _admin(a: dict, body: dict, ttl: int = ADMIN_TTL) -> dict:
     d, t = await known(a, body), _decode(str(body.get("token", "")))
@@ -201,5 +213,6 @@ def setup(app: web.Application) -> None:
     for name, handler in (("check", check), ("promo", promo), ("request", ask), ("branches", branches),
                           ("admin/login", admin_login), ("admin/save", admin_save), ("admin/extend", admin_extend)):
         app.router.add_post(f"/app/v1/{name}", handler)
+    app.router.add_get("/app/v1/file/{app:[a-z0-9_-]{1,40}}", file)
     app.router.add_get("/panel/api/apps", panel_apps)
     app.router.add_post("/panel/api/apps", panel_apps)

@@ -508,6 +508,27 @@ def test_key_is_made_once_by_server(w, monkeypatch):
     apps._key.clear()
 
 
+def test_new_version(w, monkeypatch, tmp_path):
+    """Yangi .exe: kodi imzolangan javobda, fayl o'zgarmasdan beriladi; fayl bo'lmasa yangilanish haqida gap yo'q."""
+    monkeypatch.setattr(apps, "RELEASES", tmp_path)
+
+    async def go(c):
+        apps.release.cache_clear()
+        assert "update" not in await post(c, "check") and (await c.get("/app/v1/file/scoring")).status == 404
+        for name, body in (("scoring-1.9.0.exe", b"eski"), ("scoring-1.10.0.exe", b"yangi"), ("scoring-2.exe", b"x"), ("boshqa-9.0.0.exe", b"y")):
+            (tmp_path / name).write_bytes(body)
+        apps.release.cache_clear()
+        assert (await post(c, "check"))["update"] == {"version": "1.10.0", "sha256": hashlib.sha256(b"yangi").hexdigest()}
+        r = await c.get("/app/v1/file/scoring")
+        assert r.status == 200 and await r.read() == b"yangi" and "scoring-1.10.0.exe" in r.headers["Content-Disposition"]
+        for bad in ("..%2F..%2Fmain", "yoq", "SCORING"):
+            assert (await c.get(f"/app/v1/file/{bad}")).status == 404
+    try:
+        w.run(go)
+    finally:
+        apps.release.cache_clear()
+
+
 def test_no_secrets_in_repo():
     """Repo ochiq: kalit va parol kodi faqat bazada."""
     for path in ("core/apps.py", "web/apps.py", "sql/bot_schema.sql"):

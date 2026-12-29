@@ -86,8 +86,11 @@ def bot(monkeypatch):
 RATE = 24.0                 # sinov uchun shartli son
 
 
-def calc(turi, summa, daromad, mavjud=0, ish="", t=12):
-    return scoring.calculate_scoring(turi, summa, daromad, mavjud, ish, RATE, t)
+def calc(turi, summa, daromad, mavjud=0, ish="", t=12, jadval="diff"):
+    return scoring.calculate_scoring(turi, summa, daromad, mavjud, ish, RATE, t, jadval)
+
+
+PAY = {"ann": scoring.ann_payment, "diff": scoring.diff_max_payment}
 
 
 @pytest.mark.parametrize("turi,ish", [("pensiya", ""), ("ish_haqi", "budjet"), ("ish_haqi", "xususiy"), ("hamkor", "")])
@@ -97,23 +100,24 @@ def test_max_sums_follow_the_rule(turi, ish, daromad, mavjud):
     """Ko'rsatilgan har bir maksimal summa qayta kiritilsa, o'sha qaror chiqadi; qo'shimcha daromad yukni 50% ga tushiradi."""
     for t in scoring.TERMS[turi]:
         r = calc(turi, 3_000_000, daromad, mavjud, ish, t)
-        if base := r["max_base"][t]["ann"]:
-            assert calc(turi, base, daromad, mavjud, ish, t)["status"] == "ok"
-            if base < scoring.max_cap(turi, ish):
-                assert calc(turi, base + scoring.STEP, daromad, mavjud, ish, t)["status"] != "ok"
-        for kind, pay in (("ann", scoring.ann_payment), ("diff", scoring.diff_max_payment)):
+        for kind, pay in PAY.items():
+            if base := r["max_base"][t][kind]:
+                assert calc(turi, base, daromad, mavjud, ish, t, kind)["status"] == "ok"
+                if base < scoring.max_cap(turi, ish):
+                    assert calc(turi, base + scoring.STEP, daromad, mavjud, ish, t, kind)["status"] != "ok"
             if row := r["max_raised"][t][kind]:
                 summa, extra = row
                 total = pay(summa, RATE, t) + mavjud
                 assert summa <= scoring.raise_cap(turi, ish) and total <= daromad * 0.75 + 1e-6
                 assert total <= (daromad + extra) * 0.5 + 1e-6 and total > (daromad + extra - 1_000) * 0.5
-        if row := r["max_raised"][t]["ann"]:
-            again = calc(turi, row[0], daromad, mavjud, ish, t)
-            assert again["status"] == "extra" and again["extra"] == row[1]
+                again = calc(turi, summa, daromad, mavjud, ish, t, kind)
+                assert again["status"] == "extra" and again["extra"] == extra
 
 
-def test_status_and_tiers():
-    pay = scoring.ann_payment(10_000_000, RATE, 12)
+@pytest.mark.parametrize("kind", PAY)
+def test_status_and_tiers(kind):
+    from functools import partial
+    pay, calc = PAY[kind](10_000_000, RATE, 12), partial(globals()["calc"], jadval=kind)
     assert calc("pensiya", 10_000_000, pay / 0.49)["status"] == "ok"
     r = calc("pensiya", 10_000_000, pay / 0.75 + 1)
     assert r["status"] == "extra" and abs(r["extra"] - pay / 0.75 * 0.5) < 1_001     # yuk 75% → daromadning yarmi kerak
@@ -133,6 +137,9 @@ def test_result_text():
     ok = scoring.result_text({**data, "oylik_daromad": 5_000_000}, RATE)
     assert "&lt; 50%" in ok and "kerak emas" in ok
     assert "MUMKIN EMAS" in scoring.result_text({**data, "oylik_daromad": 900_000}, RATE)
+    # odatda differensial: 10 mln / 12 + 200 000 = 1 033 333; annuitetda 945 596
+    assert "Qarz yuki (differensial bo'yicha): <b>64.6%" in text
+    assert "Qarz yuki (annuitet bo'yicha): <b>59.1%" in scoring.result_text({**data, "jadval": "ann"}, RATE)
 
 
 @pytest.mark.parametrize("text,value", [("2500000", 2_500_000), ("2 500 000", 2_500_000), ("2.500.000 so'm", 2_500_000),
@@ -176,7 +183,31 @@ def test_scoring_dialog(bot, monkeypatch):
         await say("yo'q")
         assert "1 760 000" in bot.texts()[-1] and "QO'SHIMCHA DAROMAD BILAN MUMKIN" in bot.texts()[-1]
         assert await state_of(dp, bot, USER).get_state() is None
+
+        def button():
+            return [c for c in bot.calls if getattr(c, "reply_markup", None)][-1].reply_markup.inline_keyboard[0][0]
+        first, there = bot.texts()[-1], button()
+        assert "differensial bo'yicha" in first and there.text == "📋 Annuitetda ko'rish" and there.callback_data == "scj:ann:b:10000000:12:24000000:0"
+        await tap(there.callback_data)                          # natija xabarining o'zi almashadi va qaytadi
+        assert "annuitet bo'yicha" in bot.texts()[-1] and "1 760 000" in bot.texts()[-1] and button().text == "📋 Differensialda ko'rish"
+        await tap(button().callback_data)
+        assert bot.texts()[-1] == first
+        for bad in ("scj:ann:b:10000000:13:24000000:0", "scj:ann:b:900000000:12:24000000:0", "scj:ann:b:10000000:12:0:0"):
+            await tap(bad)
+            assert "Qoidalar o'zgargan" in bot.texts()[-1]
+
+        async def no(uid):
+            return False
+        monkeypatch.setattr(scoring, "is_staff", no)            # ishdan ketgan odam eski tugmani bosdi
+        await tap(there.callback_data)
+        assert "faqat xodimlar" in bot.texts()[-1]
     asyncio.run(run())
+
+
+def test_result_button_fits():
+    data = {"kredit_turi": "ish_haqi", "ish_joyi": "xususiy", "kredit_summasi": 20_000_000, "muddat": 36, "yillik_daromad": 10 ** 14, "mavjud_tolovlar": 10 ** 14}
+    assert len(scoring.natija_kb(data).inline_keyboard) == 2
+    assert len(scoring.natija_kb({**data, "yillik_daromad": 10 ** 40}).inline_keyboard) == 1      # Telegram 64 baytdan uzun tugmani olmaydi
 
 
 # ── Telefon tekshiruvi ────────────────────────────────────────────────────
@@ -331,7 +362,7 @@ def test_panel_rejects_foreign_post(monkeypatch):
 def test_pension_limits():
     """Pensiya: 50 mln va 36 oygacha (kredit turlari jadvalidagidek), 75% butun summaga amal qiladi."""
     assert scoring.TERMS["pensiya"][-1] == 36 and scoring.max_cap("pensiya") == scoring.raise_cap("pensiya") == 50_000_000
-    pay = scoring.ann_payment(50_000_000, RATE, 36)
+    pay = scoring.diff_max_payment(50_000_000, RATE, 36)
     assert calc("pensiya", 50_000_000, pay / 0.6, t=36)["status"] == "extra"
     assert calc("pensiya", 50_000_000, 10 ** 8, t=36)["max_base"][36]["ann"] == 50_000_000
 

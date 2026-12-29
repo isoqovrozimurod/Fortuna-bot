@@ -298,6 +298,9 @@ async def scoring(request: web.Request, uid: int) -> dict:
         joy = ""
     elif joy not in ("budjet", "xususiy"):
         raise ValueError("Ish joyi turini tanlang")
+    jadval = b.get("schedule") or "diff"
+    if jadval not in ("diff", "ann"):
+        raise ValueError("Jadval turini tanlang")
     p = await content.product(turi)
     if not p or not p.get("rate"):
         raise ValueError("Bu kredit turining foizi bazada topilmadi. Bosh adminga ayting")
@@ -313,8 +316,8 @@ async def scoring(request: web.Request, uid: int) -> dict:
     if muddat not in sc.TERMS[turi]:
         raise ValueError("Muddatni tanlang")
     oylik = daromad if turi == "pensiya" else sc.monthly_income(daromad)
-    r = sc.calculate_scoring(turi, summa, oylik, mavjud, joy, float(p["rate"]), muddat)
-    return {"status": r["status"], "load": round(r["load_pct"] * 100, 1), "income": round(oylik), "extra": r["extra"],
+    r = sc.calculate_scoring(turi, summa, oylik, mavjud, joy, float(p["rate"]), muddat, jadval)
+    return {"status": r["status"], "schedule": jadval, "load": round(r["load_pct"] * 100, 1), "income": round(oylik), "extra": r["extra"],
             "ann": round(r["ann_payment_requested"]), "diff": round(r["diff_payment_requested"]),
             "limits": [sc.pct(sc.BASE_LIMIT), sc.pct(sc.RAISED_LIMIT)], "reason": sc.refusal(r, turi, joy) if r["status"] == "no" else "",
             "base": [{"term": t, **v} for t, v in r["max_base"].items()],

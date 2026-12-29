@@ -15,9 +15,12 @@ import hmac
 import html
 import json
 import logging
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 
 from . import content, runtime, scoring_rules
 from .auth import is_staff
@@ -35,6 +38,7 @@ LINK_MIN = 15                                        # botga ulash havolasi nech
 LINK_PREFIX = "app_"
 STATES = {"link": "🔗 Ro'yxatdan o'tmagan", "full": "✅ Doimiy ruxsat", "trial": "⏳ Muddatli", "expired": "⌛ Muddati tugagan", "blocked": "🚫 Bloklangan"}
 KEY_BITS = 3072
+RELEASES = Path(__file__).resolve().parent.parent / "assets" / "apps"      # yangi versiya: shu yerga <dastur>-1.2.0.exe qo'yiladi
 _key: dict = {}
 
 
@@ -100,6 +104,18 @@ async def signed(payload: dict) -> dict:
         raise DBError("Dasturlar kaliti bazada yo'q (apps_key)")
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
     return {"data": base64.b64encode(data).decode(), "sig": base64.b64encode(rsa_sign(data, _key["n"], _key["d"])).decode()}
+
+
+# ── Dasturning yangi versiyasi ────────────────────────────────────────────
+@lru_cache
+def release(key: str) -> dict | None:
+    """Eng yangi .exe: versiyasi, SHA-256 i va fayl yo'li. Kod imzolangan javobda boradi, dastur yuklangan faylni shu bilan tekshiradi."""
+    found = [(tuple(map(int, m[1].split("."))), p) for p in RELEASES.glob(f"{key}-*.exe")
+             if (m := re.fullmatch(re.escape(key) + r"-(\d+\.\d+\.\d+)\.exe", p.name))]
+    if not found:
+        return None
+    ver, path = max(found)
+    return {"version": ".".join(map(str, ver)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "path": path}
 
 
 # ── Kompyuterlar ──────────────────────────────────────────────────────────
@@ -190,6 +206,8 @@ async def license_for(a: dict, d: dict, nonce: str) -> dict:
     out = {"v": 1, "app": a["key"], "hw": d["hw"], "nonce": nonce, "id": d["id"], "state": st, "now": t,
            "until": until_of(d), "offline": t + a["offline_days"] * 86400,
            "servers": a.get("servers") or [], "user": full_name(await owner(d)), "ask": d["ask"], "offer": await offer(d)}
+    if r := await asyncio.to_thread(release, a["key"]):
+        out["update"] = {"version": r["version"], "sha256": r["sha256"]}
     if st == "link":
         out["link"] = await link_url(d)
     if st in ("full", "trial") and a["key"] == "scoring":
